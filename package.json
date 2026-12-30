@@ -1,0 +1,13 @@
+{
+  "name": "call-break-multiplayer",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Real-time multiplayer Call Break / Lakadi trick-taking card game",
+  "scripts": {
+    "test:server": "npm --prefix server test",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "build:client": "npm --prefix client run build",
+    "start:server": "npm --prefix server start"
+  }
+}

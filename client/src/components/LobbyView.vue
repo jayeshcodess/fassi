@@ -1,0 +1,999 @@
+<script setup>
+import { computed, ref, watch } from 'vue';
+import { useGameStore } from '../stores/gameStore.js';
+
+const store = useGameStore();
+
+const playerName = ref(store.playerName || '');
+const joinCode = ref('');
+const copied = ref(false);
+
+const localMode = ref('maxRounds');
+const localMaxRounds = ref(5);
+const localTargetScore = ref(100);
+
+const activeTab = ref('create'); // 'create' | 'join'
+
+watch(
+  () => store.settings,
+  (s) => {
+    if (!s) return;
+    localMode.value = s.mode;
+    localMaxRounds.value = s.maxRounds;
+    localTargetScore.value = s.targetScore;
+  },
+  { immediate: true, deep: true },
+);
+
+const players = computed(() => store.roomState?.players || []);
+const minPlayers = computed(() => store.roomState?.minPlayers || 3);
+const maxPlayers = computed(() => store.roomState?.maxPlayers || 6);
+const canAddBot = computed(() => store.isHost && players.value.length < maxPlayers.value);
+const canStart = computed(() => store.isHost && players.value.length >= minPlayers.value);
+
+const deckAdjustmentNote = computed(() => {
+  const n = players.value.length;
+  if (n < 3) return 'Add at least 3 players to start (bots supported).';
+  const rem = 52 % n;
+  const each = (52 - rem) / n;
+  if (rem === 0) return `52 cards · ${each} cards each (no cards removed)`;
+  const removedList = ['2♣', '2♦', '2♥', '3♣', '3♦', '3♥'].slice(0, rem);
+  return `${52 - rem} cards · ${each} cards each (removes ${removedList.join(', ')})`;
+});
+
+async function handleCreateRoom() {
+  await store.createRoom(playerName.value, {
+    mode: localMode.value,
+    maxRounds: localMaxRounds.value,
+    targetScore: localTargetScore.value,
+  });
+}
+
+async function handleJoinRoom() {
+  await store.joinRoom(joinCode.value, playerName.value);
+}
+
+function pushSettings() {
+  if (!store.inRoom || !store.isHost) return;
+  store.updateSettings({
+    mode: localMode.value,
+    maxRounds: Number(localMaxRounds.value),
+    targetScore: Number(localTargetScore.value),
+  });
+}
+
+async function copyRoomCode() {
+  if (!store.roomCode) return;
+  try {
+    await navigator.clipboard.writeText(store.roomCode);
+    copied.value = true;
+    store.showToast(`Room code ${store.roomCode} copied!`, 'info', 2000);
+    setTimeout(() => {
+      copied.value = false;
+    }, 1800);
+  } catch {
+    store.showToast(`Code: ${store.roomCode}`, 'info', 2400);
+  }
+}
+</script>
+
+<template>
+  <div class="lobby-shell">
+    <!-- Decorative floating suits -->
+    <div class="bg-decor" aria-hidden="true">
+      <span class="suit s1">♠</span>
+      <span class="suit s2">♥</span>
+      <span class="suit s3">♣</span>
+      <span class="suit s4">♦</span>
+    </div>
+
+    <header class="brand-header">
+      <div class="brand-mark">
+        <span class="spade-emblem">♠</span>
+        <div>
+          <h1 class="brand-title">Call Break</h1>
+          <p class="brand-sub">Lakadi · Multiplayer Trick-Taking</p>
+        </div>
+      </div>
+
+      <span class="conn-pill" :class="{ online: store.connected }">
+        <span class="conn-dot" />
+        {{ store.connected ? 'Live' : 'Connecting…' }}
+      </span>
+    </header>
+
+    <!-- HOME: Create / Join -->
+    <main v-if="!store.inRoom" class="home-layout">
+      <section class="hero-copy">
+        <span class="hero-badge">♠ SPADES ALWAYS CUT</span>
+        <h2>Outbid the table.<br />Claim every trick.</h2>
+        <p>
+          Classic 3–6 player Call Break / Lakadi with server-authoritative shuffling,
+          automatic uneven-deck adjustment, smart optional bots, and seamless reconnection.
+        </p>
+
+        <ul class="rule-chips">
+          <li><strong>3–6 Players</strong> (bots optional)</li>
+          <li><strong>Follow Suit</strong> · No forced beat/cut</li>
+          <li><strong>Lead Spades</strong> anytime</li>
+          <li><strong>Bid 1+</strong> · Exact = bid × 10</li>
+        </ul>
+      </section>
+
+      <section class="entry-card panel-card">
+        <div class="tabs">
+          <button
+            type="button"
+            class="tab-btn"
+            :class="{ active: activeTab === 'create' }"
+            @click="activeTab = 'create'"
+          >
+            Create Room
+          </button>
+          <button
+            type="button"
+            class="tab-btn"
+            :class="{ active: activeTab === 'join' }"
+            @click="activeTab = 'join'"
+          >
+            Join Room
+          </button>
+        </div>
+
+        <form
+          class="entry-form"
+          @submit.prevent="activeTab === 'create' ? handleCreateRoom() : handleJoinRoom()"
+        >
+          <label class="field">
+            <span>Your Name</span>
+            <input
+              v-model="playerName"
+              type="text"
+              maxlength="20"
+              placeholder="e.g. Jayesh"
+              autocomplete="nickname"
+              required
+            />
+          </label>
+
+          <template v-if="activeTab === 'create'">
+            <div class="field">
+              <span>End Condition</span>
+              <div class="mode-toggle">
+                <button
+                  type="button"
+                  class="mode-btn"
+                  :class="{ active: localMode === 'maxRounds' }"
+                  @click="localMode = 'maxRounds'"
+                >
+                  Fixed Rounds
+                </button>
+                <button
+                  type="button"
+                  class="mode-btn"
+                  :class="{ active: localMode === 'targetScore' }"
+                  @click="localMode = 'targetScore'"
+                >
+                  Target Score
+                </button>
+              </div>
+            </div>
+
+            <div v-if="localMode === 'maxRounds'" class="field">
+              <span>Number of Rounds</span>
+              <div class="preset-row">
+                <button
+                  v-for="r in [3, 5, 8, 10]"
+                  :key="r"
+                  type="button"
+                  class="preset-chip"
+                  :class="{ active: Number(localMaxRounds) === r }"
+                  @click="localMaxRounds = r"
+                >
+                  {{ r }}
+                </button>
+                <input
+                  v-model.number="localMaxRounds"
+                  type="number"
+                  min="1"
+                  max="20"
+                  class="mini-input"
+                />
+              </div>
+            </div>
+
+            <div v-else class="field">
+              <span>Target Score</span>
+              <div class="preset-row">
+                <button
+                  v-for="t in [50, 100, 150, 200]"
+                  :key="t"
+                  type="button"
+                  class="preset-chip"
+                  :class="{ active: Number(localTargetScore) === t }"
+                  @click="localTargetScore = t"
+                >
+                  {{ t }}
+                </button>
+                <input
+                  v-model.number="localTargetScore"
+                  type="number"
+                  min="20"
+                  max="1000"
+                  step="10"
+                  class="mini-input"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              class="btn btn-gold full-btn"
+              :disabled="!store.connected || store.pendingAction"
+            >
+              Create Table
+            </button>
+          </template>
+
+          <template v-else>
+            <label class="field">
+              <span>Room Code</span>
+              <input
+                v-model="joinCode"
+                type="text"
+                maxlength="6"
+                placeholder="ABCDE"
+                class="code-input"
+                required
+              />
+            </label>
+
+            <button
+              type="submit"
+              class="btn btn-gold full-btn"
+              :disabled="!store.connected || store.pendingAction"
+            >
+              Join Table
+            </button>
+          </template>
+        </form>
+      </section>
+    </main>
+
+    <!-- IN-ROOM LOBBY -->
+    <main v-else class="room-layout">
+      <section class="panel-card room-card">
+        <div class="room-top">
+          <div>
+            <span class="kicker">TABLE LOBBY</span>
+            <div class="code-row">
+              <span class="room-code">{{ store.roomCode }}</span>
+              <button type="button" class="btn btn-ghost btn-sm" @click="copyRoomCode">
+                {{ copied ? 'Copied ✓' : 'Copy Code' }}
+              </button>
+            </div>
+            <p class="deck-note">{{ deckAdjustmentNote }}</p>
+          </div>
+          <button type="button" class="btn btn-danger-ghost btn-sm" @click="store.leaveRoom()">
+            Leave
+          </button>
+        </div>
+
+        <div class="room-columns">
+          <!-- Player list -->
+          <div class="players-box">
+            <div class="box-head">
+              <h3>Players ({{ players.length }} / {{ maxPlayers }})</h3>
+              <button
+                v-if="canAddBot"
+                type="button"
+                class="btn btn-teal btn-sm"
+                @click="store.addBot()"
+              >
+                + Add Bot
+              </button>
+            </div>
+
+            <ul class="player-list">
+              <li
+                v-for="p in players"
+                :key="p.id"
+                class="player-item"
+                :class="{ me: p.id === store.playerId }"
+              >
+                <div class="avatar" :class="{ bot: p.isBot }">
+                  {{ p.isBot ? '🤖' : p.name.slice(0, 1).toUpperCase() }}
+                </div>
+                <div class="p-info">
+                  <span class="p-name">
+                    {{ p.name }}
+                    <span v-if="p.id === store.playerId" class="tag you">You</span>
+                    <span v-if="p.id === store.roomState.hostId" class="tag host">Host</span>
+                    <span v-if="p.isBot" class="tag bot">Bot</span>
+                    <span v-if="!p.connected && !p.isBot" class="tag offline">Offline</span>
+                  </span>
+                  <span class="p-seat">Seat {{ p.seatIndex + 1 }}</span>
+                </div>
+                <button
+                  v-if="store.isHost && p.isBot"
+                  type="button"
+                  class="remove-btn"
+                  title="Remove bot"
+                  @click="store.removeBot(p.id)"
+                >
+                  ✕
+                </button>
+              </li>
+
+              <li
+                v-for="emptyIdx in Math.max(0, maxPlayers - players.length)"
+                :key="`empty-${emptyIdx}`"
+                class="player-item empty"
+              >
+                <div class="avatar empty-av">+</div>
+                <span class="empty-label">Open Seat</span>
+              </li>
+            </ul>
+          </div>
+
+          <!-- Host settings -->
+          <div class="settings-box">
+            <div class="box-head">
+              <h3>Game Settings</h3>
+              <span v-if="!store.isHost" class="host-only">Host Controlled</span>
+            </div>
+
+            <div class="setting-group">
+              <span class="s-label">Win Condition</span>
+              <div class="mode-toggle">
+                <button
+                  type="button"
+                  class="mode-btn"
+                  :class="{ active: localMode === 'maxRounds' }"
+                  :disabled="!store.isHost"
+                  @click="localMode = 'maxRounds'; pushSettings()"
+                >
+                  Fixed Rounds
+                </button>
+                <button
+                  type="button"
+                  class="mode-btn"
+                  :class="{ active: localMode === 'targetScore' }"
+                  :disabled="!store.isHost"
+                  @click="localMode = 'targetScore'; pushSettings()"
+                >
+                  Target Score
+                </button>
+              </div>
+            </div>
+
+            <div v-if="localMode === 'maxRounds'" class="setting-group">
+              <span class="s-label">Rounds to Play</span>
+              <div class="preset-row">
+                <button
+                  v-for="r in [3, 5, 8, 10]"
+                  :key="r"
+                  type="button"
+                  class="preset-chip"
+                  :class="{ active: Number(localMaxRounds) === r }"
+                  :disabled="!store.isHost"
+                  @click="localMaxRounds = r; pushSettings()"
+                >
+                  {{ r }}
+                </button>
+                <input
+                  v-model.number="localMaxRounds"
+                  type="number"
+                  min="1"
+                  max="20"
+                  class="mini-input"
+                  :disabled="!store.isHost"
+                  @change="pushSettings"
+                />
+              </div>
+            </div>
+
+            <div v-else class="setting-group">
+              <span class="s-label">Target Score</span>
+              <div class="preset-row">
+                <button
+                  v-for="t in [50, 100, 150, 200]"
+                  :key="t"
+                  type="button"
+                  class="preset-chip"
+                  :class="{ active: Number(localTargetScore) === t }"
+                  :disabled="!store.isHost"
+                  @click="localTargetScore = t; pushSettings()"
+                >
+                  {{ t }}
+                </button>
+                <input
+                  v-model.number="localTargetScore"
+                  type="number"
+                  min="20"
+                  max="1000"
+                  step="10"
+                  class="mini-input"
+                  :disabled="!store.isHost"
+                  @change="pushSettings"
+                />
+              </div>
+            </div>
+
+            <div class="rules-summary">
+              <div><span class="rs-icon">♠</span> Spades are always <strong>CUT (Trump)</strong></div>
+              <div><span class="rs-icon">↪</span> Can lead Spades on any trick</div>
+              <div><span class="rs-icon">✓</span> Exact: <strong>bid × 10</strong> · Over: <strong>+1</strong> each · Miss: <strong>−bid × 10</strong></div>
+            </div>
+
+            <div class="start-wrap">
+              <button
+                v-if="store.isHost"
+                type="button"
+                class="btn btn-gold full-btn start-btn"
+                :disabled="!canStart"
+                @click="store.startGame()"
+              >
+                {{
+                  players.length < minPlayers
+                    ? `Need ${minPlayers - players.length} More Player${minPlayers - players.length === 1 ? '' : 's'}`
+                    : 'Start Game →'
+                }}
+              </button>
+              <div v-else class="waiting-host">
+                Waiting for the host to start the game…
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</template>
+
+<style scoped>
+.lobby-shell {
+  position: relative;
+  min-height: 100vh;
+  padding: 1.5rem clamp(1rem, 4vw, 3rem) 2.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+  max-width: 1120px;
+  margin: 0 auto;
+}
+
+.bg-decor {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+}
+
+.bg-decor .suit {
+  position: absolute;
+  font-size: clamp(7rem, 18vw, 15rem);
+  opacity: 0.032;
+  font-family: Georgia, serif;
+}
+
+.s1 { top: -4%; left: 3%; transform: rotate(-16deg); }
+.s2 { top: 12%; right: 6%; transform: rotate(18deg); color: #f87171; }
+.s3 { bottom: 6%; left: 10%; transform: rotate(12deg); }
+.s4 { bottom: -6%; right: 8%; transform: rotate(-14deg); color: #f87171; }
+
+.brand-header {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.brand-mark {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.spade-emblem {
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  background: linear-gradient(145deg, #ecc55e, #b78524);
+  color: #14120c;
+  display: grid;
+  place-items: center;
+  font-size: 1.7rem;
+  box-shadow: 0 8px 24px rgba(200, 150, 46, 0.35);
+}
+
+.brand-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.65rem;
+  line-height: 1.05;
+}
+
+.brand-sub {
+  margin: 0.15rem 0 0;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  letter-spacing: 0.04em;
+}
+
+.conn-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.35rem 0.75rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--text-muted);
+}
+
+.conn-pill.online {
+  color: #6ee7b7;
+  border-color: rgba(52, 211, 153, 0.35);
+}
+
+.conn-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+/* Home layout */
+.home-layout {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1.12fr 0.92fr;
+  gap: clamp(1.5rem, 4vw, 3.5rem);
+  align-items: center;
+}
+
+.hero-badge {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #5eead4;
+  background: rgba(45, 212, 191, 0.12);
+  border: 1px solid rgba(45, 212, 191, 0.28);
+  padding: 0.34rem 0.8rem;
+  border-radius: 999px;
+  margin-bottom: 1rem;
+}
+
+.hero-copy h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(2.1rem, 4.6vw, 3.4rem);
+  line-height: 1.1;
+  font-weight: 700;
+}
+
+.hero-copy p {
+  margin: 1.1rem 0 1.4rem;
+  font-size: 1.02rem;
+  line-height: 1.6;
+  color: var(--text-muted);
+  max-width: 52ch;
+}
+
+.rule-chips {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.rule-chips li {
+  font-size: 0.8rem;
+  padding: 0.38rem 0.75rem;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: var(--text-muted);
+}
+
+.rule-chips strong {
+  color: var(--text-main);
+}
+
+.entry-card {
+  padding: 1.5rem;
+}
+
+.tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.45rem;
+  background: rgba(0, 0, 0, 0.28);
+  padding: 4px;
+  border-radius: 12px;
+  margin-bottom: 1.25rem;
+}
+
+.tab-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-weight: 700;
+  font-size: 0.9rem;
+  padding: 0.6rem;
+  border-radius: 9px;
+  transition: all 0.16s ease;
+}
+
+.tab-btn.active {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--text-main);
+}
+
+.entry-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1.05rem;
+}
+
+.field,
+.setting-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.field > span,
+.s-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+
+.field input[type='text'] {
+  background: rgba(0, 0, 0, 0.26);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 11px;
+  padding: 0.72rem 0.9rem;
+  color: var(--text-main);
+  font-size: 0.96rem;
+  outline: none;
+  transition: border-color 0.16s ease;
+}
+
+.field input[type='text']:focus {
+  border-color: rgba(234, 179, 8, 0.65);
+}
+
+.code-input {
+  text-transform: uppercase;
+  letter-spacing: 0.26em;
+  font-weight: 800;
+  font-size: 1.15rem !important;
+  text-align: center;
+}
+
+.mode-toggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
+.mode-btn {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-muted);
+  font-weight: 700;
+  font-size: 0.85rem;
+  padding: 0.58rem 0.65rem;
+  border-radius: 10px;
+  transition: all 0.14s ease;
+}
+
+.mode-btn.active {
+  background: rgba(234, 179, 8, 0.18);
+  border-color: rgba(234, 179, 8, 0.6);
+  color: var(--accent-gold-soft);
+}
+
+.preset-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.preset-chip {
+  min-width: 48px;
+  height: 36px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-main);
+  font-weight: 700;
+  font-size: 0.86rem;
+}
+
+.preset-chip.active {
+  background: linear-gradient(135deg, #ecc55e, #c8962e);
+  color: #16130b;
+  border-color: #ecc55e;
+}
+
+.mini-input {
+  width: 68px;
+  height: 36px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 9px;
+  padding: 0 0.5rem;
+  color: var(--text-main);
+  font-weight: 700;
+  text-align: center;
+}
+
+.full-btn {
+  width: 100%;
+  padding: 0.82rem;
+  font-size: 0.98rem;
+}
+
+/* Room lobby */
+.room-layout {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  justify-content: center;
+}
+
+.room-card {
+  width: 100%;
+  padding: clamp(1.2rem, 3vw, 2rem);
+}
+
+.room-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  padding-bottom: 1.25rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.kicker {
+  display: inline-block;
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--accent-gold-soft);
+}
+
+.code-row {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  margin-top: 0.2rem;
+  flex-wrap: wrap;
+}
+
+.room-code {
+  font-family: var(--font-display);
+  font-size: clamp(1.8rem, 4vw, 2.5rem);
+  letter-spacing: 0.16em;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.deck-note {
+  margin: 0.45rem 0 0;
+  font-size: 0.84rem;
+  color: #5eead4;
+}
+
+.room-columns {
+  margin-top: 1.4rem;
+  display: grid;
+  grid-template-columns: 1.15fr 0.9fr;
+  gap: 1.5rem;
+}
+
+.box-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin-bottom: 0.9rem;
+}
+
+.box-head h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.host-only {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.06);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.player-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.6rem;
+}
+
+.player-item {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.player-item.me {
+  border-color: rgba(45, 212, 191, 0.4);
+  background: rgba(45, 212, 191, 0.07);
+}
+
+.player-item.empty {
+  border-style: dashed;
+  opacity: 0.55;
+}
+
+.avatar {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #1d6f58, #0f4435);
+  border: 1.5px solid rgba(201, 161, 85, 0.45);
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  font-size: 0.95rem;
+  flex-shrink: 0;
+}
+
+.avatar.bot {
+  background: rgba(45, 212, 191, 0.14);
+  border-color: rgba(45, 212, 191, 0.35);
+}
+
+.empty-av {
+  background: transparent;
+  border: 1.5px dashed rgba(255, 255, 255, 0.28);
+  color: var(--text-muted);
+}
+
+.empty-label {
+  font-size: 0.88rem;
+  color: var(--text-muted);
+}
+
+.p-info {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.p-name {
+  font-weight: 700;
+  font-size: 0.94rem;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.p-seat {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.tag {
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 999px;
+}
+
+.tag.you { background: rgba(45, 212, 191, 0.18); color: #5eead4; }
+.tag.host { background: rgba(234, 179, 8, 0.2); color: #facc15; }
+.tag.bot { background: rgba(148, 163, 184, 0.2); color: #cbd5e1; }
+.tag.offline { background: rgba(248, 113, 113, 0.2); color: #fca5a5; }
+
+.remove-btn {
+  border: none;
+  background: rgba(248, 113, 113, 0.12);
+  color: #fca5a5;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  font-size: 0.8rem;
+}
+
+.remove-btn:hover {
+  background: rgba(248, 113, 113, 0.25);
+}
+
+.settings-box {
+  display: flex;
+  flex-direction: column;
+  gap: 1.05rem;
+  padding: 1.15rem;
+  border-radius: 16px;
+  background: rgba(0, 0, 0, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.rules-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.85rem;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.rs-icon {
+  display: inline-block;
+  width: 18px;
+  color: var(--accent-gold-soft);
+  font-weight: 800;
+}
+
+.rules-summary strong {
+  color: var(--text-main);
+}
+
+.start-wrap {
+  margin-top: auto;
+  padding-top: 0.35rem;
+}
+
+.start-btn {
+  padding: 0.9rem;
+  font-size: 1rem;
+}
+
+.waiting-host {
+  text-align: center;
+  padding: 0.85rem;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  font-style: italic;
+}
+
+@media (max-width: 820px) {
+  .home-layout,
+  .room-columns {
+    grid-template-columns: 1fr;
+  }
+}
+</style>
