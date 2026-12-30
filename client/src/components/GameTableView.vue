@@ -28,35 +28,74 @@ const opponents = computed(() => {
   return list;
 });
 
-// Pre-computed seat coordinates (%) on the oval table for 2..5 opponents (3..6 total players)
-function getSeatStyle(index, totalOpponents) {
+const getSeatCoords = (index, totalOpponents) => {
   const layouts = {
     2: [
-      { left: '16%', top: '24%' },
-      { left: '84%', top: '24%' },
+      { left: 16, top: 24 },
+      { left: 84, top: 24 },
     ],
     3: [
-      { left: '13%', top: '44%' },
-      { left: '50%', top: '11%' },
-      { left: '87%', top: '44%' },
+      { left: 13, top: 44 },
+      { left: 50, top: 11 },
+      { left: 87, top: 44 },
     ],
     4: [
-      { left: '13%', top: '52%' },
-      { left: '26%', top: '14%' },
-      { left: '74%', top: '14%' },
-      { left: '87%', top: '52%' },
+      { left: 13, top: 52 },
+      { left: 26, top: 14 },
+      { left: 74, top: 14 },
+      { left: 87, top: 52 },
     ],
     5: [
-      { left: '12%', top: '56%' },
-      { left: '20%', top: '17%' },
-      { left: '50%', top: '9%' },
-      { left: '80%', top: '17%' },
-      { left: '88%', top: '56%' },
+      { left: 12, top: 56 },
+      { left: 20, top: 17 },
+      { left: 50, top: 9 },
+      { left: 80, top: 17 },
+      { left: 88, top: 56 },
     ],
   };
-  const coords = (layouts[totalOpponents] || layouts[3])[index] || { left: '50%', top: '12%' };
-  return coords;
+  return (layouts[totalOpponents] || layouts[3])[index] || { left: 50, top: 12 };
+};
+
+// Pre-computed seat coordinates (%) on the oval table for 2..5 opponents (3..6 total players)
+function getSeatStyle(index, totalOpponents) {
+  const c = getSeatCoords(index, totalOpponents);
+  return { left: `${c.left}%`, top: `${c.top}%` };
 }
+
+// Angle (degrees, 0 = right, 90 = down) pointing from center of table toward whoever's turn it is
+const activeTurnPointer = computed(() => {
+  if (!gs.value || gs.value.trickLocked) return null;
+  if (gs.value.phase !== 'bidding' && gs.value.phase !== 'playing') return null;
+
+  const active = activePlayer.value;
+  if (!active) return null;
+
+  if (me.value && active.id === me.value.id) {
+    return { angleDeg: 90, isMe: true, name: 'You' };
+  }
+
+  const oppIdx = opponents.value.findIndex((o) => o.id === active.id);
+  if (oppIdx === -1) return null;
+  const coords = getSeatCoords(oppIdx, opponents.value.length);
+
+  // Account roughly for the oval table's horizontal-to-vertical aspect ratio (~2.15)
+  const dx = (coords.left - 50) * 1.9;
+  const dy = coords.top - 50;
+  const angleDeg = Math.atan2(dy, dx) * (180 / Math.PI);
+  return { angleDeg, isMe: false, name: active.name.split(' ')[0] };
+});
+
+const turnBadgeLabel = computed(() => {
+  if (!gs.value) return 'TURN';
+  return gs.value.phase === 'bidding' ? 'BIDDING' : 'TURN';
+});
+
+const nextClockwisePlayer = computed(() => {
+  if (!gs.value || !gs.value.players?.length) return null;
+  if (gs.value.phase !== 'bidding' && gs.value.phase !== 'playing') return null;
+  const nextIdx = (gs.value.currentTurnIndex + 1) % gs.value.players.length;
+  return gs.value.players[nextIdx] || null;
+});
 
 const ledSuitMeta = computed(() => {
   if (!gs.value?.ledSuit) return null;
@@ -140,6 +179,9 @@ const playHintText = computed(() => {
         <span class="trick-pill">
           Trick <strong>{{ gs.trickNumber }}</strong> / {{ gs.handSize }}
         </span>
+        <span class="direction-pill" title="Turns move clockwise around the table">
+          ↻ Clockwise
+        </span>
         <span v-if="removedSummary" class="removed-pill" :title="`Removed for even deal: ${removedSummary}`">
           Out: {{ removedSummary }}
         </span>
@@ -166,6 +208,75 @@ const playHintText = computed(() => {
       <div class="felt-table">
         <div class="felt-ring" />
 
+        <!-- Subtle animated clockwise turn-flow track with directional arrowheads -->
+        <svg
+          class="clockwise-track"
+          viewBox="0 0 1000 460"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <defs>
+            <marker
+              id="cw-arrow"
+              viewBox="0 0 10 10"
+              refX="6"
+              refY="5"
+              markerWidth="7"
+              markerHeight="7"
+              orient="auto"
+            >
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="rgba(234, 179, 8, 0.55)" />
+            </marker>
+          </defs>
+          <!-- 4 clockwise arcs: top, right, bottom, left -->
+          <path
+            class="cw-arc"
+            d="M 290 54 Q 500 22 710 54"
+            fill="none"
+            stroke="rgba(234, 179, 8, 0.34)"
+            stroke-width="2"
+            stroke-dasharray="10 10"
+            marker-end="url(#cw-arrow)"
+          />
+          <path
+            class="cw-arc"
+            d="M 885 130 Q 950 230 885 330"
+            fill="none"
+            stroke="rgba(234, 179, 8, 0.34)"
+            stroke-width="2"
+            stroke-dasharray="10 10"
+            marker-end="url(#cw-arrow)"
+          />
+          <path
+            class="cw-arc"
+            d="M 710 406 Q 500 438 290 406"
+            fill="none"
+            stroke="rgba(234, 179, 8, 0.34)"
+            stroke-width="2"
+            stroke-dasharray="10 10"
+            marker-end="url(#cw-arrow)"
+          />
+          <path
+            class="cw-arc"
+            d="M 115 330 Q 50 230 115 130"
+            fill="none"
+            stroke="rgba(234, 179, 8, 0.34)"
+            stroke-width="2"
+            stroke-dasharray="10 10"
+            marker-end="url(#cw-arrow)"
+          />
+        </svg>
+
+        <!-- Glowing arrow pointing straight at whoever's turn it is -->
+        <div
+          v-if="activeTurnPointer"
+          class="turn-pointer-orbit"
+          :style="{ transform: `translate(-50%, -50%) rotate(${activeTurnPointer.angleDeg.toFixed(1)}deg)` }"
+          aria-hidden="true"
+        >
+          <span class="turn-pointer-arrow" />
+        </div>
+
         <!-- Opponents seated around the oval -->
         <div
           v-for="(opp, idx) in opponents"
@@ -177,6 +288,10 @@ const playHintText = computed(() => {
           }"
           :style="getSeatStyle(idx, opponents.length)"
         >
+          <span v-if="opp.isTurn" class="turn-badge">
+            <span class="turn-dot" />
+            {{ turnBadgeLabel }}
+          </span>
           <div class="seat-top">
             <div class="seat-avatar" :class="{ bot: opp.isBot }">
               {{ opp.isBot ? '🤖' : opp.name.slice(0, 1).toUpperCase() }}
@@ -217,6 +332,12 @@ const playHintText = computed(() => {
               Led: {{ ledSuitMeta.symbol }} {{ ledSuitMeta.name }}
             </span>
             <span class="status-text">{{ playHintText }}</span>
+            <span
+              v-if="nextClockwisePlayer && !gs.trickLocked && (gs.phase === 'playing' || gs.phase === 'bidding')"
+              class="next-chip"
+            >
+              ↻ Next: {{ nextClockwisePlayer.id === store.playerId ? 'You' : nextClockwisePlayer.name.split(' ')[0] }}
+            </span>
           </div>
 
           <!-- Played cards in active trick -->
@@ -266,6 +387,10 @@ const playHintText = computed(() => {
     <!-- Bottom player dock & fanned hand -->
     <footer class="player-dock">
       <div v-if="me" class="me-strip" :class="{ active: store.isMyTurn }">
+        <span v-if="store.isMyTurn && (gs.phase === 'bidding' || gs.phase === 'playing') && !gs.trickLocked" class="my-turn-badge">
+          <span class="turn-dot" />
+          {{ gs.phase === 'bidding' ? 'BID NOW' : 'YOUR TURN' }}
+        </span>
         <div class="me-identity">
           <span class="me-avatar">{{ me.name.slice(0, 1).toUpperCase() }}</span>
           <div>
@@ -373,6 +498,7 @@ const playHintText = computed(() => {
 .room-pill,
 .trump-pill,
 .trick-pill,
+.direction-pill,
 .removed-pill {
   padding: 0.34rem 0.72rem;
   border-radius: 999px;
@@ -381,6 +507,12 @@ const playHintText = computed(() => {
   border: 1px solid rgba(255, 255, 255, 0.12);
   background: rgba(8, 22, 19, 0.82);
   backdrop-filter: blur(10px);
+}
+
+.direction-pill {
+  color: var(--accent-gold-soft);
+  border-color: rgba(234, 179, 8, 0.32);
+  background: rgba(58, 44, 10, 0.45);
 }
 
 .room-pill {
@@ -437,6 +569,64 @@ const playHintText = computed(() => {
   pointer-events: none;
 }
 
+.clockwise-track {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.cw-arc {
+  animation: marchClockwise 1.8s linear infinite;
+}
+
+@keyframes marchClockwise {
+  from {
+    stroke-dashoffset: 40;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.turn-pointer-orbit {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 310px;
+  height: 4px;
+  pointer-events: none;
+  z-index: 4;
+  transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.turn-pointer-arrow {
+  position: absolute;
+  right: -10px;
+  top: 50%;
+  width: 0;
+  height: 0;
+  transform: translateY(-50%);
+  border-top: 9px solid transparent;
+  border-bottom: 9px solid transparent;
+  border-left: 16px solid #facc15;
+  filter: drop-shadow(0 0 8px rgba(250, 204, 21, 0.85));
+  animation: arrowPulse 1.1s ease-in-out infinite;
+}
+
+@keyframes arrowPulse {
+  0%, 100% {
+    transform: translateY(-50%) translateX(0);
+    opacity: 0.92;
+  }
+  50% {
+    transform: translateY(-50%) translateX(5px);
+    opacity: 1;
+  }
+}
+
 /* Opponents */
 .opponent-seat {
   position: absolute;
@@ -453,12 +643,62 @@ const playHintText = computed(() => {
 }
 
 .opponent-seat.active {
-  border-color: #eab308;
-  box-shadow:
-    0 0 0 3px rgba(234, 179, 8, 0.24),
-    0 0 26px rgba(234, 179, 8, 0.35),
-    0 12px 28px rgba(0, 0, 0, 0.5);
-  transform: translate(-50%, -50%) scale(1.04);
+  border-color: #facc15;
+  background: rgba(24, 26, 10, 0.94);
+  animation: turnPulse 1.5s ease-in-out infinite;
+  transform: translate(-50%, -50%) scale(1.06);
+  z-index: 18;
+}
+
+@keyframes turnPulse {
+  0%, 100% {
+    box-shadow:
+      0 0 0 3px rgba(250, 204, 21, 0.34),
+      0 0 22px rgba(234, 179, 8, 0.4),
+      0 12px 28px rgba(0, 0, 0, 0.5);
+  }
+  50% {
+    box-shadow:
+      0 0 0 6px rgba(250, 204, 21, 0.18),
+      0 0 36px rgba(250, 204, 21, 0.62),
+      0 12px 28px rgba(0, 0, 0, 0.55);
+  }
+}
+
+.turn-badge,
+.my-turn-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #facc15, #ca8a04);
+  color: #16130b;
+  font-size: 0.62rem;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(234, 179, 8, 0.45);
+}
+
+.turn-badge {
+  position: absolute;
+  top: -11px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.turn-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #16130b;
+  animation: dotBlink 0.9s ease-in-out infinite;
+}
+
+@keyframes dotBlink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
 }
 
 .opponent-seat.offline {
@@ -638,6 +878,17 @@ const playHintText = computed(() => {
   color: var(--card-black);
 }
 
+.next-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(234, 179, 8, 0.14);
+  border: 1px solid rgba(234, 179, 8, 0.35);
+  color: var(--accent-gold-soft);
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
 .trick-cards {
   display: flex;
   align-items: center;
@@ -705,6 +956,7 @@ const playHintText = computed(() => {
 }
 
 .me-strip {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -718,8 +970,16 @@ const playHintText = computed(() => {
 }
 
 .me-strip.active {
-  border-color: rgba(234, 179, 8, 0.72);
-  box-shadow: 0 0 22px rgba(234, 179, 8, 0.24);
+  border-color: #facc15;
+  background: rgba(24, 26, 10, 0.94);
+  animation: turnPulse 1.5s ease-in-out infinite;
+}
+
+.my-turn-badge {
+  position: absolute;
+  top: -11px;
+  left: 50%;
+  transform: translateX(-50%);
 }
 
 .me-identity {
@@ -865,6 +1125,10 @@ const playHintText = computed(() => {
 
   .removed-pill {
     display: none;
+  }
+
+  .turn-pointer-orbit {
+    width: 210px;
   }
 
   .hand-tray {
