@@ -1,11 +1,14 @@
 import { defineStore } from 'pinia';
 import { io } from 'socket.io-client';
+import { FALLBACK_GAMES } from '../games/catalog.js';
 
-const SESSION_KEY = 'call_break_session_v1';
+const SESSION_KEY = 'card_collection_session_v1';
+const LEGACY_SESSION_KEY = 'call_break_session_v1';
 
 function loadSavedSession() {
   try {
-    const raw = sessionStorage.getItem(SESSION_KEY);
+    const raw =
+      sessionStorage.getItem(SESSION_KEY) || sessionStorage.getItem(LEGACY_SESSION_KEY);
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
@@ -18,6 +21,7 @@ function persistSession(session) {
       sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
     } else {
       sessionStorage.removeItem(SESSION_KEY);
+      sessionStorage.removeItem(LEGACY_SESSION_KEY);
     }
   } catch {
     // Ignore storage errors
@@ -29,6 +33,8 @@ export const useGameStore = defineStore('game', {
     socket: null,
     connected: false,
     connecting: false,
+    gameCatalog: [...FALLBACK_GAMES],
+    selectedGameId: null, // null = showing Game Hub home screen
     roomCode: null,
     playerId: null,
     sessionToken: null,
@@ -37,6 +43,8 @@ export const useGameStore = defineStore('game', {
     gameState: null,
     lastTrickBanner: null,
     trickBannerTimer: null,
+    skipNotice: null,
+    skipNoticeTimer: null,
     toast: null,
     toastTimer: null,
     scoreboardOpen: false,
@@ -46,6 +54,19 @@ export const useGameStore = defineStore('game', {
   getters: {
     inRoom(state) {
       return Boolean(state.roomState && state.roomCode);
+    },
+    activeGameId(state) {
+      return state.gameState?.gameId || state.roomState?.gameId || state.selectedGameId || 'call-break';
+    },
+    activeGameMeta(state) {
+      const id = state.gameState?.gameId || state.roomState?.gameId || state.selectedGameId;
+      if (!id) return null;
+      return (
+        state.roomState?.gameMeta ||
+        state.gameCatalog.find((g) => g.id === id) ||
+        FALLBACK_GAMES.find((g) => g.id === id) ||
+        null
+      );
     },
     phase(state) {
       return state.gameState?.phase || state.roomState?.phase || 'home';
@@ -72,15 +93,29 @@ export const useGameStore = defineStore('game', {
       return state.gameState.players[state.gameState.currentTurnIndex] || null;
     },
     settings(state) {
-      return state.gameState?.settings || state.roomState?.settings || {
-        mode: 'maxRounds',
-        maxRounds: 5,
-        targetScore: 100,
-      };
+      return (
+        state.gameState?.settings ||
+        state.roomState?.settings ||
+        state.activeGameMeta?.defaultSettings || {
+          mode: 'maxRounds',
+          maxRounds: 5,
+          targetScore: 100,
+        }
+      );
     },
   },
 
   actions: {
+    selectGame(gameId) {
+      this.selectedGameId = gameId;
+    },
+
+    clearSelectedGame() {
+      if (!this.inRoom) {
+        this.selectedGameId = null;
+      }
+    },
+
     connect() {
       if (this.socket) return;
 
@@ -100,6 +135,13 @@ export const useGameStore = defineStore('game', {
         this.connected = true;
         this.connecting = false;
 
+        // Fetch live catalog from server
+        socket.emit('listGames', {}, (res) => {
+          if (res?.ok && Array.isArray(res.data?.games) && res.data.games.length > 0) {
+            this.gameCatalog = res.data.games;
+          }
+        });
+
         // Auto-reconnect into active session on refresh / reconnect
         const saved = loadSavedSession();
         if (saved?.roomCode && saved?.sessionToken) {
@@ -115,6 +157,7 @@ export const useGameStore = defineStore('game', {
                 this.roomCode = res.data.roomCode;
                 this.playerId = res.data.playerId;
                 this.sessionToken = res.data.sessionToken;
+                this.selectedGameId = res.data.gameId || this.selectedGameId;
                 this.showToast('Reconnected to your game.', 'info');
               } else {
                 persistSession(null);
@@ -131,11 +174,17 @@ export const useGameStore = defineStore('game', {
       socket.on('roomState', (roomState) => {
         this.roomState = roomState;
         this.roomCode = roomState.roomCode;
+        if (roomState.gameId) {
+          this.selectedGameId = roomState.gameId;
+        }
       });
 
       socket.on('gameState', (gameState) => {
         this.gameState = gameState;
         this.roomCode = gameState.roomCode;
+        if (gameState.gameId) {
+          this.selectedGameId = gameState.gameId;
+        }
         if (gameState.phase === 'bidding' || gameState.phase === 'playing') {
           this.scoreboardOpen = false;
         }
@@ -150,12 +199,32 @@ export const useGameStore = defineStore('game', {
         }, 1600);
       });
 
+      socket.on('cardSwapped', ({ pullerName, victimName }) => {
+        this.showToast(`${pullerName} pulled 1 card from ${victimName} and returned a card.`, 'info', 2600);
+      });
+
+      socket.on('turnSkipped', ({ playerId, playerName }) => {
+        const isMe = playerId === this.playerId;
+        this.skipNotice = {
+          playerId,
+          playerName: isMe ? 'You' : playerName,
+          id: Date.now(),
+        };
+        if (this.skipNoticeTimer) clearTimeout(this.skipNoticeTimer);
+        this.skipNoticeTimer = setTimeout(() => {
+          this.skipNotice = null;
+          this.skipNoticeTimer = null;
+        }, 1500);
+      });
+
       socket.on('roundEnded', () => {
         this.lastTrickBanner = null;
+        this.skipNotice = null;
       });
 
       socket.on('gameEnded', () => {
         this.lastTrickBanner = null;
+        this.skipNotice = null;
       });
 
       socket.on('error', (payload) => {
@@ -194,16 +263,18 @@ export const useGameStore = defineStore('game', {
       });
     },
 
-    async createRoom(playerName, settings) {
+    async createRoom(playerName, settings, gameId = null) {
       const cleanName = playerName.trim();
       if (!cleanName) {
         this.showToast('Please enter your name first.', 'error');
         return false;
       }
+      const chosenGame = gameId || this.selectedGameId || 'call-break';
       this.pendingAction = true;
       const res = await this.emitWithAck('createRoom', {
         playerName: cleanName,
         settings,
+        gameId: chosenGame,
       });
       this.pendingAction = false;
 
@@ -212,9 +283,11 @@ export const useGameStore = defineStore('game', {
         this.roomCode = res.data.roomCode;
         this.playerId = res.data.playerId;
         this.sessionToken = res.data.sessionToken;
+        this.selectedGameId = res.data.gameId || chosenGame;
         this.gameState = null;
         persistSession({
           roomCode: this.roomCode,
+          gameId: this.selectedGameId,
           playerId: this.playerId,
           sessionToken: this.sessionToken,
           playerName: cleanName,
@@ -253,8 +326,10 @@ export const useGameStore = defineStore('game', {
         this.roomCode = res.data.roomCode;
         this.playerId = res.data.playerId;
         this.sessionToken = res.data.sessionToken;
+        this.selectedGameId = res.data.gameId || this.selectedGameId;
         persistSession({
           roomCode: this.roomCode,
+          gameId: this.selectedGameId,
           playerId: this.playerId,
           sessionToken: this.sessionToken,
           playerName: cleanName,
@@ -274,6 +349,7 @@ export const useGameStore = defineStore('game', {
       this.roomState = null;
       this.gameState = null;
       this.lastTrickBanner = null;
+      this.skipNotice = null;
       this.scoreboardOpen = false;
       persistSession(null);
     },
@@ -294,16 +370,33 @@ export const useGameStore = defineStore('game', {
       await this.emitWithAck('startGame');
     },
 
+    async sendGameAction(action, payload = {}) {
+      return this.emitWithAck('gameAction', { action, payload });
+    },
+
+    // Convenience wrappers
     async placeBid(bid) {
-      await this.emitWithAck('placeBid', { bid });
+      await this.sendGameAction('placeBid', { bid });
     },
 
     async playCard(cardId) {
-      await this.emitWithAck('playCard', { cardId });
+      await this.sendGameAction('playCard', { cardId });
+    },
+
+    async selectTrump(suit) {
+      await this.sendGameAction('selectTrump', { suit });
+    },
+
+    async pullCard() {
+      await this.sendGameAction('pullCard', {});
+    },
+
+    async returnCard(cardId) {
+      await this.sendGameAction('returnCard', { cardId });
     },
 
     async nextRound() {
-      await this.emitWithAck('nextRound');
+      await this.sendGameAction('nextRound', {});
     },
 
     async playAgain() {

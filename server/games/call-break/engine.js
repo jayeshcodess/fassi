@@ -1,76 +1,34 @@
-import { randomInt } from 'node:crypto';
+import {
+  SUITS,
+  RANKS,
+  RANK_VALUES,
+  SUIT_DISPLAY_ORDER,
+  createCard,
+  createStandardDeck,
+  shuffleDeck,
+  sortHand,
+  getSuitName,
+  nextSeatIndex,
+} from '../common/cards.js';
 
-export const SUITS = Object.freeze(['S', 'H', 'D', 'C']);
+export {
+  SUITS,
+  RANKS,
+  RANK_VALUES,
+  SUIT_DISPLAY_ORDER,
+  createCard,
+  createStandardDeck,
+  shuffleDeck,
+  sortHand,
+  getSuitName,
+  nextSeatIndex,
+};
+
 export const TRUMP_SUIT = 'S';
 export const REMOVAL_SUIT_ORDER = Object.freeze(['C', 'D', 'H']);
-export const RANKS = Object.freeze([
-  '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A',
-]);
-
-export const RANK_VALUES = Object.freeze({
-  '2': 2,
-  '3': 3,
-  '4': 4,
-  '5': 5,
-  '6': 6,
-  '7': 7,
-  '8': 8,
-  '9': 9,
-  '10': 10,
-  J: 11,
-  Q: 12,
-  K: 13,
-  A: 14,
-});
-
-export const SUIT_DISPLAY_ORDER = Object.freeze({
-  S: 0,
-  H: 1,
-  C: 2,
-  D: 3,
-});
-
 export const MIN_PLAYERS = 3;
 export const MAX_PLAYERS = 6;
 
-/**
- * Create a card object with a canonical ID like "AS", "10H", "2C".
- */
-export function createCard(rank, suit) {
-  if (!RANK_VALUES[rank]) {
-    throw new Error(`Invalid rank: ${rank}`);
-  }
-  if (!SUITS.includes(suit)) {
-    throw new Error(`Invalid suit: ${suit}`);
-  }
-  return {
-    id: `${rank}${suit}`,
-    rank,
-    suit,
-    value: RANK_VALUES[rank],
-  };
-}
-
-/**
- * Build a standard 52-card deck.
- */
-export function createStandardDeck() {
-  const deck = [];
-  for (const suit of SUITS) {
-    for (const rank of RANKS) {
-      deck.push(createCard(rank, suit));
-    }
-  }
-  return deck;
-}
-
-/**
- * Return the list of card IDs that must be removed so `52 - removed.length`
- * is evenly divisible by `playerCount`.
- * Lowest cards are removed from non-Spade suits in order: C, D, H.
- * Example (5 players): removes 2C, 2D (50 cards -> 10 each).
- * Example (6 players): removes 2C, 2D, 2H, 3C (48 cards -> 8 each).
- */
 export function getRemovedCardIds(playerCount) {
   if (!Number.isInteger(playerCount) || playerCount < MIN_PLAYERS || playerCount > MAX_PLAYERS) {
     throw new Error(`Player count must be an integer between ${MIN_PLAYERS} and ${MAX_PLAYERS}`);
@@ -90,9 +48,6 @@ export function getRemovedCardIds(playerCount) {
   return removed;
 }
 
-/**
- * Build the adjusted deck for `playerCount` players before shuffling.
- */
 export function createAdjustedDeck(playerCount) {
   const removedCardIds = getRemovedCardIds(playerCount);
   const removedSet = new Set(removedCardIds);
@@ -100,34 +55,6 @@ export function createAdjustedDeck(playerCount) {
   return { deck, removedCardIds };
 }
 
-/**
- * Unbiased Fisher-Yates shuffle returning a new array.
- * Accepts an optional rng function returning an integer in [0, max) for deterministic tests.
- */
-export function shuffleDeck(deck, rng = (max) => randomInt(max)) {
-  const copy = [...deck];
-  for (let i = copy.length - 1; i > 0; i -= 1) {
-    const j = rng(i + 1);
-    [copy[i], copy[j]] = [copy[j], copy[i]];
-  }
-  return copy;
-}
-
-/**
- * Sort a hand by suit (Spades first, then Hearts, Clubs, Diamonds)
- * and descending rank (A down to 2).
- */
-export function sortHand(hand) {
-  return [...hand].sort((a, b) => {
-    const suitDiff = SUIT_DISPLAY_ORDER[a.suit] - SUIT_DISPLAY_ORDER[b.suit];
-    if (suitDiff !== 0) return suitDiff;
-    return b.value - a.value;
-  });
-}
-
-/**
- * Deal all adjusted deck cards equally among `playerCount` players.
- */
 export function dealCards(playerCount, rng) {
   const { deck, removedCardIds } = createAdjustedDeck(playerCount);
   const shuffled = shuffleDeck(deck, rng);
@@ -139,21 +66,13 @@ export function dealCards(playerCount, rng) {
   });
 
   return {
-    hands: hands.map(sortHand),
+    hands: hands.map((h) => sortHand(h)),
     removedCardIds,
     handSize,
     deckSize: shuffled.length,
   };
 }
 
-/**
- * Compute legal card IDs a player can play given their hand and the current trick.
- * Rules:
- * - Leader may play any card (including Spades on the very first trick).
- * - Followers MUST follow the led suit if they hold at least one card of that suit.
- * - NOT forced to beat the current winning card.
- * - If void in the led suit, player may play ANY card (optional Spade cut or discard).
- */
 export function getLegalCards(hand, currentTrick = []) {
   if (!Array.isArray(hand) || hand.length === 0) return [];
   if (!currentTrick || currentTrick.length === 0) {
@@ -165,9 +84,6 @@ export function getLegalCards(hand, currentTrick = []) {
   return matchingSuit.length > 0 ? matchingSuit : [...hand];
 }
 
-/**
- * Validate whether playing `cardId` from `hand` is legal in `currentTrick`.
- */
 export function validateCardPlay(hand, cardId, currentTrick = []) {
   const card = hand.find((c) => c.id === cardId);
   if (!card) {
@@ -188,10 +104,6 @@ export function validateCardPlay(hand, cardId, currentTrick = []) {
   return { valid: true, card };
 }
 
-/**
- * Validate a player's bid for the current round.
- * Minimum bid is 1; maximum bid is `handSize`.
- */
 export function validateBid(bid, handSize) {
   if (typeof bid !== 'number' || !Number.isInteger(bid)) {
     return { valid: false, reason: 'Bid must be a whole number.' };
@@ -205,13 +117,6 @@ export function validateBid(bid, handSize) {
   return { valid: true, bid };
 }
 
-/**
- * Determine the current or final winning entry of a trick.
- * Each entry in `trickPlays` has shape `{ playerId, seatIndex, card }`.
- * Rules:
- * - If one or more Spades (trump) are played, the highest Spade wins.
- * - Otherwise, the highest card of the led suit wins.
- */
 export function determineTrickWinner(trickPlays) {
   if (!Array.isArray(trickPlays) || trickPlays.length === 0) {
     return null;
@@ -241,12 +146,6 @@ export function determineTrickWinner(trickPlays) {
   return winner;
 }
 
-/**
- * Calculate the round score for a single player.
- * - Exact bid (tricksWon === bid): +(bid * 10)
- * - Over-trick (tricksWon > bid): +(bid * 10 + (tricksWon - bid))
- * - Under-bid (tricksWon < bid): -(bid * 10)
- */
 export function calculateRoundScore(bid, tricksWon) {
   if (tricksWon < bid) {
     return -(bid * 10);
@@ -254,10 +153,6 @@ export function calculateRoundScore(bid, tricksWon) {
   return bid * 10 + (tricksWon - bid);
 }
 
-/**
- * Check whether the game end condition is satisfied after a round finishes.
- * settings: { mode: 'targetScore' | 'maxRounds', targetScore: number, maxRounds: number }
- */
 export function checkGameEnd(players, roundNumber, settings) {
   const mode = settings?.mode === 'maxRounds' ? 'maxRounds' : 'targetScore';
 
@@ -293,29 +188,4 @@ export function checkGameEnd(players, roundNumber, settings) {
     }));
 
   return { ended: true, winners, highestScore, reason };
-}
-
-/**
- * Utility label for error messages and UI hints.
- */
-export function getSuitName(suit) {
-  switch (suit) {
-    case 'S':
-      return 'Spades';
-    case 'H':
-      return 'Hearts';
-    case 'D':
-      return 'Diamonds';
-    case 'C':
-      return 'Clubs';
-    default:
-      return suit;
-  }
-}
-
-/**
- * Compute next turn seat index clockwise.
- */
-export function nextSeatIndex(currentIndex, playerCount) {
-  return (currentIndex + 1) % playerCount;
 }

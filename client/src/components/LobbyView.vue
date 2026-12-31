@@ -1,38 +1,74 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { useGameStore } from '../stores/gameStore.js';
+import { GAME_HIGHLIGHTS } from '../games/catalog.js';
 
 const store = useGameStore();
 
 const playerName = ref(store.playerName || '');
 const joinCode = ref('');
 const copied = ref(false);
+const activeTab = ref('create'); // 'create' | 'join'
 
+const gameId = computed(() => store.activeGameId);
+const gameMeta = computed(() => store.activeGameMeta || {
+  id: 'call-break',
+  name: 'Call Break',
+  subtitle: 'Lakadi · Trick-Taking',
+  emblem: '♠',
+  minPlayers: 3,
+  maxPlayers: 6,
+});
+const highlight = computed(() => GAME_HIGHLIGHTS[gameId.value] || GAME_HIGHLIGHTS['call-break']);
+
+// Local editable settings covering all 3 games cleanly
 const localMode = ref('maxRounds');
 const localMaxRounds = ref(5);
 const localTargetScore = ref(100);
+const localEnablePulling = ref(true);
 
-const activeTab = ref('create'); // 'create' | 'join'
+function syncLocalSettings(s) {
+  if (!s) return;
+  if (s.mode) localMode.value = s.mode;
+  if (s.maxRounds !== undefined) localMaxRounds.value = s.maxRounds;
+  if (s.targetScore !== undefined) localTargetScore.value = s.targetScore;
+  if (typeof s.enablePulling === 'boolean') localEnablePulling.value = s.enablePulling;
+}
 
-watch(
-  () => store.settings,
-  (s) => {
-    if (!s) return;
-    localMode.value = s.mode;
-    localMaxRounds.value = s.maxRounds;
-    localTargetScore.value = s.targetScore;
-  },
-  { immediate: true, deep: true },
-);
+watch(() => store.activeGameMeta, (meta) => {
+  if (store.inRoom) return;
+  syncLocalSettings(meta?.defaultSettings);
+}, { immediate: true });
+
+watch(() => store.settings, (s) => {
+  if (store.inRoom) syncLocalSettings(s);
+}, { immediate: true, deep: true });
 
 const players = computed(() => store.roomState?.players || []);
-const minPlayers = computed(() => store.roomState?.minPlayers || 3);
-const maxPlayers = computed(() => store.roomState?.maxPlayers || 6);
+const minPlayers = computed(() => store.roomState?.minPlayers || gameMeta.value.minPlayers || 3);
+const maxPlayers = computed(() => store.roomState?.maxPlayers || gameMeta.value.maxPlayers || 6);
 const canAddBot = computed(() => store.isHost && players.value.length < maxPlayers.value);
 const canStart = computed(() => store.isHost && players.value.length >= minPlayers.value);
 
+const roundPresets = computed(() => {
+  if (gameId.value === 'five-three-two') return [3, 6, 9, 12];
+  if (gameId.value === 'bitful') return [1, 3, 5, 7];
+  return [3, 5, 8, 10];
+});
+
 const deckAdjustmentNote = computed(() => {
   const n = players.value.length;
+  if (gameId.value === 'five-three-two') {
+    return '30-card deck (8–A all suits + 7♠, 7♥) · 10 cards each · Targets 5 / 3 / 2';
+  }
+  if (gameId.value === 'bitful') {
+    if (n < 3) return 'Add at least 3 players to start (bots supported).';
+    const base = Math.floor(52 / n);
+    const rem = 52 % n;
+    return rem === 0
+      ? `52 cards · ${base} cards each · 7♥ opens`
+      : `52 cards · ${base}–${base + 1} cards each · 7♥ opens`;
+  }
   if (n < 3) return 'Add at least 3 players to start (bots supported).';
   const rem = 52 % n;
   const each = (52 - rem) / n;
@@ -41,12 +77,22 @@ const deckAdjustmentNote = computed(() => {
   return `${52 - rem} cards · ${each} cards each (removes ${removedList.join(', ')})`;
 });
 
-async function handleCreateRoom() {
-  await store.createRoom(playerName.value, {
+function buildSettingsPayload() {
+  if (gameId.value === 'five-three-two') {
+    return {
+      maxRounds: Number(localMaxRounds.value),
+      enablePulling: Boolean(localEnablePulling.value),
+    };
+  }
+  return {
     mode: localMode.value,
-    maxRounds: localMaxRounds.value,
-    targetScore: localTargetScore.value,
-  });
+    maxRounds: Number(localMaxRounds.value),
+    targetScore: Number(localTargetScore.value),
+  };
+}
+
+async function handleCreateRoom() {
+  await store.createRoom(playerName.value, buildSettingsPayload(), gameId.value);
 }
 
 async function handleJoinRoom() {
@@ -55,11 +101,7 @@ async function handleJoinRoom() {
 
 function pushSettings() {
   if (!store.inRoom || !store.isHost) return;
-  store.updateSettings({
-    mode: localMode.value,
-    maxRounds: Number(localMaxRounds.value),
-    targetScore: Number(localTargetScore.value),
-  });
+  store.updateSettings(buildSettingsPayload());
 }
 
 async function copyRoomCode() {
@@ -79,7 +121,6 @@ async function copyRoomCode() {
 
 <template>
   <div class="lobby-shell">
-    <!-- Decorative floating suits -->
     <div class="bg-decor" aria-hidden="true">
       <span class="suit s1">♠</span>
       <span class="suit s2">♥</span>
@@ -88,11 +129,23 @@ async function copyRoomCode() {
     </div>
 
     <header class="brand-header">
-      <div class="brand-mark">
-        <span class="spade-emblem">♠</span>
-        <div>
-          <h1 class="brand-title">Call Break</h1>
-          <p class="brand-sub">Lakadi · Multiplayer Trick-Taking</p>
+      <div class="brand-left">
+        <button
+          v-if="!store.inRoom"
+          type="button"
+          class="btn btn-ghost btn-sm"
+          @click="store.clearSelectedGame()"
+        >
+          ← Games
+        </button>
+        <div class="brand-mark">
+          <span class="spade-emblem" :class="{ wide: gameMeta.emblem.length > 2 }">
+            {{ gameMeta.emblem }}
+          </span>
+          <div>
+            <h1 class="brand-title">{{ gameMeta.name }}</h1>
+            <p class="brand-sub">{{ gameMeta.subtitle }}</p>
+          </div>
         </div>
       </div>
 
@@ -102,21 +155,17 @@ async function copyRoomCode() {
       </span>
     </header>
 
-    <!-- HOME: Create / Join -->
+    <!-- CREATE / JOIN FOR SELECTED GAME -->
     <main v-if="!store.inRoom" class="home-layout">
       <section class="hero-copy">
-        <span class="hero-badge">♠ SPADES ALWAYS CUT</span>
-        <h2>Outbid the table.<br />Claim every trick.</h2>
-        <p>
-          Classic 3–6 player Call Break / Lakadi with server-authoritative shuffling,
-          automatic uneven-deck adjustment, smart optional bots, and seamless reconnection.
-        </p>
+        <span class="hero-badge">{{ highlight.badge }}</span>
+        <h2 class="hero-headline">{{ highlight.headline }}</h2>
+        <p>{{ highlight.summary }}</p>
 
         <ul class="rule-chips">
-          <li><strong>3–6 Players</strong> (bots optional)</li>
-          <li><strong>Follow Suit</strong> · No forced beat/cut</li>
-          <li><strong>Lead Spades</strong> anytime</li>
-          <li><strong>Bid 1+</strong> · Exact = bid × 10</li>
+          <li v-for="[strong, rest] in highlight.chips" :key="strong">
+            <strong>{{ strong }}</strong> {{ rest }}
+          </li>
         </ul>
       </section>
 
@@ -157,81 +206,118 @@ async function copyRoomCode() {
           </label>
 
           <template v-if="activeTab === 'create'">
-            <div class="field">
-              <span>End Condition</span>
-              <div class="mode-toggle">
-                <button
-                  type="button"
-                  class="mode-btn"
-                  :class="{ active: localMode === 'maxRounds' }"
-                  @click="localMode = 'maxRounds'"
-                >
-                  Fixed Rounds
-                </button>
-                <button
-                  type="button"
-                  class="mode-btn"
-                  :class="{ active: localMode === 'targetScore' }"
-                  @click="localMode = 'targetScore'"
-                >
-                  Target Score
-                </button>
+            <!-- 5-3-2 settings -->
+            <template v-if="gameId === 'five-three-two'">
+              <div class="field">
+                <span>Number of Rounds (multiple of 3 recommended)</span>
+                <div class="preset-row">
+                  <button
+                    v-for="r in roundPresets"
+                    :key="r"
+                    type="button"
+                    class="preset-chip"
+                    :class="{ active: Number(localMaxRounds) === r }"
+                    @click="localMaxRounds = r"
+                  >
+                    {{ r }}
+                  </button>
+                  <input
+                    v-model.number="localMaxRounds"
+                    type="number"
+                    min="1"
+                    max="18"
+                    class="mini-input"
+                  />
+                </div>
               </div>
-            </div>
 
-            <div v-if="localMode === 'maxRounds'" class="field">
-              <span>Number of Rounds</span>
-              <div class="preset-row">
-                <button
-                  v-for="r in [3, 5, 8, 10]"
-                  :key="r"
-                  type="button"
-                  class="preset-chip"
-                  :class="{ active: Number(localMaxRounds) === r }"
-                  @click="localMaxRounds = r"
-                >
-                  {{ r }}
-                </button>
-                <input
-                  v-model.number="localMaxRounds"
-                  type="number"
-                  min="1"
-                  max="20"
-                  class="mini-input"
-                />
-              </div>
-            </div>
+              <label class="toggle-row">
+                <input v-model="localEnablePulling" type="checkbox" />
+                <span>
+                  <strong>Card Pulling between rounds</strong>
+                  <small>Surplus tricks steal random card(s) from short players</small>
+                </span>
+              </label>
+            </template>
 
-            <div v-else class="field">
-              <span>Target Score</span>
-              <div class="preset-row">
-                <button
-                  v-for="t in [50, 100, 150, 200]"
-                  :key="t"
-                  type="button"
-                  class="preset-chip"
-                  :class="{ active: Number(localTargetScore) === t }"
-                  @click="localTargetScore = t"
-                >
-                  {{ t }}
-                </button>
-                <input
-                  v-model.number="localTargetScore"
-                  type="number"
-                  min="20"
-                  max="1000"
-                  step="10"
-                  class="mini-input"
-                />
+            <!-- Call Break & Bitful settings -->
+            <template v-else>
+              <div class="field">
+                <span>End Condition</span>
+                <div class="mode-toggle">
+                  <button
+                    type="button"
+                    class="mode-btn"
+                    :class="{ active: localMode === 'maxRounds' }"
+                    @click="localMode = 'maxRounds'"
+                  >
+                    Fixed Rounds
+                  </button>
+                  <button
+                    type="button"
+                    class="mode-btn"
+                    :class="{ active: localMode === 'targetScore' }"
+                    @click="localMode = 'targetScore'"
+                  >
+                    {{ gameId === 'bitful' ? 'Point Limit' : 'Target Score' }}
+                  </button>
+                </div>
               </div>
-            </div>
+
+              <div v-if="localMode === 'maxRounds'" class="field">
+                <span>Number of Rounds</span>
+                <div class="preset-row">
+                  <button
+                    v-for="r in roundPresets"
+                    :key="r"
+                    type="button"
+                    class="preset-chip"
+                    :class="{ active: Number(localMaxRounds) === r }"
+                    @click="localMaxRounds = r"
+                  >
+                    {{ r }}
+                  </button>
+                  <input
+                    v-model.number="localMaxRounds"
+                    type="number"
+                    min="1"
+                    max="20"
+                    class="mini-input"
+                  />
+                </div>
+              </div>
+
+              <div v-else class="field">
+                <span>{{ gameId === 'bitful' ? 'Penalty Limit (Lowest Wins)' : 'Target Score' }}</span>
+                <div class="preset-row">
+                  <button
+                    v-for="t in [50, 100, 150, 200]"
+                    :key="t"
+                    type="button"
+                    class="preset-chip"
+                    :class="{ active: Number(localTargetScore) === t }"
+                    @click="localTargetScore = t"
+                  >
+                    {{ t }}
+                  </button>
+                  <input
+                    v-model.number="localTargetScore"
+                    type="number"
+                    min="30"
+                    max="1000"
+                    step="10"
+                    class="mini-input"
+                  />
+                </div>
+              </div>
+            </template>
 
             <button
               type="submit"
               class="btn btn-gold full-btn"
               :disabled="!store.connected || store.pendingAction"
             >
-              Create Table
+              Create {{ gameMeta.name }} Table
             </button>
           </template>
 
@@ -265,7 +351,7 @@ async function copyRoomCode() {
       <section class="panel-card room-card">
         <div class="room-top">
           <div>
-            <span class="kicker">TABLE LOBBY</span>
+            <span class="kicker">{{ gameMeta.name.toUpperCase() }} LOBBY</span>
             <div class="code-row">
               <span class="room-code">{{ store.roomCode }}</span>
               <button type="button" class="btn btn-ghost btn-sm" @click="copyRoomCode">
@@ -280,7 +366,6 @@ async function copyRoomCode() {
         </div>
 
         <div class="room-columns">
-          <!-- Player list -->
           <div class="players-box">
             <div class="box-head">
               <h3>Players ({{ players.length }} / {{ maxPlayers }})</h3>
@@ -336,94 +421,137 @@ async function copyRoomCode() {
             </ul>
           </div>
 
-          <!-- Host settings -->
           <div class="settings-box">
             <div class="box-head">
               <h3>Game Settings</h3>
               <span v-if="!store.isHost" class="host-only">Host Controlled</span>
             </div>
 
-            <div class="setting-group">
-              <span class="s-label">Win Condition</span>
-              <div class="mode-toggle">
-                <button
-                  type="button"
-                  class="mode-btn"
-                  :class="{ active: localMode === 'maxRounds' }"
-                  :disabled="!store.isHost"
-                  @click="localMode = 'maxRounds'; pushSettings()"
-                >
-                  Fixed Rounds
-                </button>
-                <button
-                  type="button"
-                  class="mode-btn"
-                  :class="{ active: localMode === 'targetScore' }"
-                  :disabled="!store.isHost"
-                  @click="localMode = 'targetScore'; pushSettings()"
-                >
-                  Target Score
-                </button>
+            <template v-if="gameId === 'five-three-two'">
+              <div class="setting-group">
+                <span class="s-label">Rounds to Play</span>
+                <div class="preset-row">
+                  <button
+                    v-for="r in roundPresets"
+                    :key="r"
+                    type="button"
+                    class="preset-chip"
+                    :class="{ active: Number(localMaxRounds) === r }"
+                    :disabled="!store.isHost"
+                    @click="localMaxRounds = r; pushSettings()"
+                  >
+                    {{ r }}
+                  </button>
+                  <input
+                    v-model.number="localMaxRounds"
+                    type="number"
+                    min="1"
+                    max="18"
+                    class="mini-input"
+                    :disabled="!store.isHost"
+                    @change="pushSettings"
+                  />
+                </div>
               </div>
-            </div>
 
-            <div v-if="localMode === 'maxRounds'" class="setting-group">
-              <span class="s-label">Rounds to Play</span>
-              <div class="preset-row">
-                <button
-                  v-for="r in [3, 5, 8, 10]"
-                  :key="r"
-                  type="button"
-                  class="preset-chip"
-                  :class="{ active: Number(localMaxRounds) === r }"
-                  :disabled="!store.isHost"
-                  @click="localMaxRounds = r; pushSettings()"
-                >
-                  {{ r }}
-                </button>
+              <label class="toggle-row" :class="{ disabled: !store.isHost }">
                 <input
-                  v-model.number="localMaxRounds"
-                  type="number"
-                  min="1"
-                  max="20"
-                  class="mini-input"
+                  v-model="localEnablePulling"
+                  type="checkbox"
                   :disabled="!store.isHost"
                   @change="pushSettings"
                 />
-              </div>
-            </div>
+                <span>
+                  <strong>Card Pulling</strong>
+                  <small>Surplus players steal random card(s) &amp; return one next round</small>
+                </span>
+              </label>
+            </template>
 
-            <div v-else class="setting-group">
-              <span class="s-label">Target Score</span>
-              <div class="preset-row">
-                <button
-                  v-for="t in [50, 100, 150, 200]"
-                  :key="t"
-                  type="button"
-                  class="preset-chip"
-                  :class="{ active: Number(localTargetScore) === t }"
-                  :disabled="!store.isHost"
-                  @click="localTargetScore = t; pushSettings()"
-                >
-                  {{ t }}
-                </button>
-                <input
-                  v-model.number="localTargetScore"
-                  type="number"
-                  min="20"
-                  max="1000"
-                  step="10"
-                  class="mini-input"
-                  :disabled="!store.isHost"
-                  @change="pushSettings"
-                />
+            <template v-else>
+              <div class="setting-group">
+                <span class="s-label">Win Condition</span>
+                <div class="mode-toggle">
+                  <button
+                    type="button"
+                    class="mode-btn"
+                    :class="{ active: localMode === 'maxRounds' }"
+                    :disabled="!store.isHost"
+                    @click="localMode = 'maxRounds'; pushSettings()"
+                  >
+                    Fixed Rounds
+                  </button>
+                  <button
+                    type="button"
+                    class="mode-btn"
+                    :class="{ active: localMode === 'targetScore' }"
+                    :disabled="!store.isHost"
+                    @click="localMode = 'targetScore'; pushSettings()"
+                  >
+                    {{ gameId === 'bitful' ? 'Point Limit' : 'Target Score' }}
+                  </button>
+                </div>
               </div>
-            </div>
+
+              <div v-if="localMode === 'maxRounds'" class="setting-group">
+                <span class="s-label">Rounds to Play</span>
+                <div class="preset-row">
+                  <button
+                    v-for="r in roundPresets"
+                    :key="r"
+                    type="button"
+                    class="preset-chip"
+                    :class="{ active: Number(localMaxRounds) === r }"
+                    :disabled="!store.isHost"
+                    @click="localMaxRounds = r; pushSettings()"
+                  >
+                    {{ r }}
+                  </button>
+                  <input
+                    v-model.number="localMaxRounds"
+                    type="number"
+                    min="1"
+                    max="20"
+                    class="mini-input"
+                    :disabled="!store.isHost"
+                    @change="pushSettings"
+                  />
+                </div>
+              </div>
+
+              <div v-else class="setting-group">
+                <span class="s-label">{{ gameId === 'bitful' ? 'Penalty Limit' : 'Target Score' }}</span>
+                <div class="preset-row">
+                  <button
+                    v-for="t in [50, 100, 150, 200]"
+                    :key="t"
+                    type="button"
+                    class="preset-chip"
+                    :class="{ active: Number(localTargetScore) === t }"
+                    :disabled="!store.isHost"
+                    @click="localTargetScore = t; pushSettings()"
+                  >
+                    {{ t }}
+                  </button>
+                  <input
+                    v-model.number="localTargetScore"
+                    type="number"
+                    min="30"
+                    max="1000"
+                    step="10"
+                    class="mini-input"
+                    :disabled="!store.isHost"
+                    @change="pushSettings"
+                  />
+                </div>
+              </div>
+            </template>
 
             <div class="rules-summary">
-              <div><span class="rs-icon">♠</span> Spades are always <strong>CUT (Trump)</strong></div>
-              <div><span class="rs-icon">↪</span> Can lead Spades on any trick</div>
-              <div><span class="rs-icon">✓</span> Exact: <strong>bid × 10</strong> · Over: <strong>+1</strong> each · Miss: <strong>−bid × 10</strong></div>
+              <div v-for="(rule, i) in highlight.rules" :key="i">
+                <span class="rs-icon">{{ rule.icon }}</span>
+                <span v-html="rule.text" />
+              </div>
             </div>
 
             <div class="start-wrap">
@@ -437,7 +565,7 @@ async function copyRoomCode() {
                 {{
                   players.length < minPlayers
                     ? `Need ${minPlayers - players.length} More Player${minPlayers - players.length === 1 ? '' : 's'}`
-                    : 'Start Game →'
+                    : `Start ${gameMeta.name} →`
                 }}
               </button>
               <div v-else class="waiting-host">
@@ -490,6 +618,14 @@ async function copyRoomCode() {
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.brand-left {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  flex-wrap: wrap;
 }
 
 .brand-mark {
@@ -506,8 +642,16 @@ async function copyRoomCode() {
   color: #14120c;
   display: grid;
   place-items: center;
-  font-size: 1.7rem;
+  font-size: 1.6rem;
+  font-weight: 800;
   box-shadow: 0 8px 24px rgba(200, 150, 46, 0.35);
+}
+
+.spade-emblem.wide {
+  width: auto;
+  padding: 0 0.7rem;
+  font-size: 1.15rem;
+  font-family: var(--font-display);
 }
 
 .brand-title {
@@ -549,7 +693,6 @@ async function copyRoomCode() {
   background: currentColor;
 }
 
-/* Home layout */
 .home-layout {
   position: relative;
   z-index: 2;
@@ -573,12 +716,13 @@ async function copyRoomCode() {
   margin-bottom: 1rem;
 }
 
-.hero-copy h2 {
+.hero-headline {
   margin: 0;
   font-family: var(--font-display);
-  font-size: clamp(2.1rem, 4.6vw, 3.4rem);
+  font-size: clamp(2.1rem, 4.6vw, 3.3rem);
   line-height: 1.1;
   font-weight: 700;
+  white-space: pre-line;
 }
 
 .hero-copy p {
@@ -743,6 +887,41 @@ async function copyRoomCode() {
   color: var(--text-main);
   font-weight: 700;
   text-align: center;
+}
+
+.toggle-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+  padding: 0.75rem 0.85rem;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  cursor: pointer;
+}
+
+.toggle-row.disabled {
+  cursor: default;
+  opacity: 0.75;
+}
+
+.toggle-row input {
+  width: 17px;
+  height: 17px;
+  margin-top: 2px;
+  accent-color: #eab308;
+}
+
+.toggle-row span {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  font-size: 0.86rem;
+}
+
+.toggle-row small {
+  color: var(--text-muted);
+  font-size: 0.76rem;
 }
 
 .full-btn {
@@ -959,14 +1138,20 @@ async function copyRoomCode() {
   color: var(--text-muted);
 }
 
+.rules-summary > div {
+  display: flex;
+  align-items: baseline;
+  gap: 0.35rem;
+}
+
 .rs-icon {
   display: inline-block;
-  width: 18px;
+  min-width: 18px;
   color: var(--accent-gold-soft);
   font-weight: 800;
 }
 
-.rules-summary strong {
+.rules-summary :deep(strong) {
   color: var(--text-main);
 }
 

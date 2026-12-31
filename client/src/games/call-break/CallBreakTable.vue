@@ -1,8 +1,8 @@
 <script setup>
 import { computed } from 'vue';
-import { useGameStore } from '../stores/gameStore.js';
-import { getSuitMeta, getRemovedCardSummary } from '../utils/cards.js';
-import PlayingCard from './PlayingCard.vue';
+import { useGameStore } from '../../stores/gameStore.js';
+import { getSuitMeta, getRemovedCardSummary } from '../../utils/cards.js';
+import PlayingCard from '../../components/PlayingCard.vue';
 import BiddingBar from './BiddingBar.vue';
 import ScoreboardHud from './ScoreboardHud.vue';
 import RoundResultModal from './RoundResultModal.vue';
@@ -205,6 +205,30 @@ const playHintText = computed(() => {
 
     <!-- Main felt arena -->
     <main class="arena-wrap">
+      <!-- Mobile-only zero-overlap opponent row (shown <= 780px) -->
+      <div class="mobile-opponents" aria-label="Opponents">
+        <div
+          v-for="opp in opponents"
+          :key="`mob-${opp.id}`"
+          class="mob-opp-card"
+          :class="{
+            active: opp.isTurn,
+            offline: !opp.connected && !opp.isBot,
+          }"
+        >
+          <span v-if="opp.isTurn" class="mob-turn-dot" :title="turnBadgeLabel" />
+          <div class="mob-opp-top">
+            <span class="mob-name">{{ opp.name.replace(' (Bot)', '') }}</span>
+            <span v-if="opp.isDealer" class="mob-d" title="Dealer">D</span>
+          </div>
+          <div class="mob-opp-meta">
+            <span class="stat-pill">{{ opp.tricksWon }}/{{ opp.bid ?? '–' }}</span>
+            <span class="score-text" :class="{ neg: opp.totalScore < 0 }">{{ opp.totalScore }}</span>
+            <span class="mob-cards">{{ opp.cardCount }}🃏</span>
+          </div>
+        </div>
+      </div>
+
       <div class="felt-table">
         <div class="felt-ring" />
 
@@ -469,12 +493,17 @@ const playHintText = computed(() => {
 
 <style scoped>
 .table-screen {
-  min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
   padding: 0.7rem clamp(0.6rem, 2vw, 1.4rem) 0.65rem;
   gap: 0.55rem;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.mobile-opponents {
+  display: none;
 }
 
 /* Top Bar */
@@ -1059,11 +1088,12 @@ const playHintText = computed(() => {
 /* Hand tray */
 .hand-tray {
   width: 100%;
-  padding: 1.1rem 1rem 0.55rem;
+  padding: 1.45rem 1rem 0.9rem;
   border-radius: 20px;
   background: rgba(5, 16, 14, 0.58);
   border: 1px solid rgba(255, 255, 255, 0.07);
   overflow-x: auto;
+  overflow-y: hidden;
   display: flex;
   justify-content: center;
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
@@ -1100,39 +1130,200 @@ const playHintText = computed(() => {
 }
 
 @media (max-width: 780px) {
+  .table-screen {
+    padding: 0.5rem 0.55rem 0.6rem;
+    gap: 0.45rem;
+  }
+
+  .arena-wrap {
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    min-height: 0;
+    padding: 0.15rem 0;
+    gap: 0.55rem;
+  }
+
+  /* Move opponents out of the oval so they NEVER cover trick cards on mobile */
+  .opponent-seat,
+  .turn-pointer-orbit {
+    display: none;
+  }
+
+  .mobile-opponents {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+    gap: 0.38rem;
+  }
+
+  .mob-opp-card {
+    position: relative;
+    padding: 0.38rem 0.52rem;
+    border-radius: 12px;
+    background: rgba(7, 20, 17, 0.9);
+    border: 1.5px solid rgba(255, 255, 255, 0.13);
+    display: flex;
+    flex-direction: column;
+    gap: 0.18rem;
+  }
+
+  .mob-opp-card.active {
+    border-color: #facc15;
+    background: rgba(28, 30, 10, 0.94);
+    box-shadow: 0 0 14px rgba(234, 179, 8, 0.38);
+  }
+
+  .mob-opp-card.offline {
+    opacity: 0.62;
+  }
+
+  .mob-turn-dot {
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #facc15;
+    border: 1.5px solid #14120c;
+  }
+
+  .mob-opp-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.25rem;
+  }
+
+  .mob-name {
+    font-size: 0.74rem;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mob-d {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--accent-gold);
+    color: #16130b;
+    font-size: 0.56rem;
+    font-weight: 900;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+  }
+
+  .mob-opp-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    font-size: 0.68rem;
+    white-space: nowrap;
+  }
+
+  .mob-cards {
+    margin-left: auto;
+    color: var(--text-muted);
+    font-weight: 700;
+    font-size: 0.66rem;
+  }
+
   .felt-table {
-    border-radius: 120px;
-    border-width: 7px;
-    height: 360px;
+    border-radius: 46px;
+    border-width: 6px;
+    height: auto;
+    min-height: 205px;
+    padding: 0.85rem 0.55rem 0.95rem;
   }
 
-  .opponent-seat {
-    min-width: 108px;
-    padding: 0.36rem 0.52rem;
+  .felt-ring {
+    inset: 10px;
+    border-radius: 36px;
   }
 
-  .seat-name {
-    font-size: 0.72rem;
+  .center-zone {
+    width: 100%;
+    padding: 0 0.2rem;
+    gap: 0.65rem;
+  }
+
+  .status-ribbon {
+    font-size: 0.75rem;
+    padding: 0.32rem 0.65rem;
+  }
+
+  .trick-cards {
+    gap: 0.38rem;
+    min-height: 120px;
+    flex-wrap: wrap;
+    width: 100%;
+  }
+
+  .trick-slot :deep(.playing-card.size-lg) {
+    width: 62px;
+    height: 90px;
+    padding: 4px;
+    border-radius: 9px;
+  }
+
+  .trick-slot :deep(.size-lg .rank) { font-size: 0.84rem; }
+  .trick-slot :deep(.size-lg .suit) { font-size: 0.78rem; }
+  .trick-slot :deep(.size-lg .num-pip) { font-size: 1.65rem; }
+  .trick-slot :deep(.size-lg .ace-pip) { font-size: 2.05rem; }
+  .trick-slot :deep(.size-lg .court-rank) { font-size: 1.05rem; }
+  .trick-slot :deep(.size-lg .court-inner) { padding: 1px 5px; }
+
+  .trick-owner {
+    font-size: 0.66rem;
+    padding: 1px 6px;
+  }
+
+  .me-strip {
+    padding: 0.38rem 0.75rem;
+    gap: 0.6rem;
+  }
+
+  .me-metrics {
+    gap: 0.65rem;
+  }
+
+  .hand-tray {
+    justify-content: flex-start;
+    padding: 1.35rem 0.7rem 0.85rem;
+    border-radius: 16px;
+  }
+
+  .hand-fan {
+    padding: 0 6px 4px;
   }
 
   .fan-slot {
-    margin-left: -26px;
+    margin-left: -24px;
+    transform: none !important;
+  }
+
+  .fan-slot.first {
+    margin-left: 0;
   }
 
   .fan-slot.suit-gap {
     margin-left: -10px;
   }
 
-  .removed-pill {
+  .removed-pill,
+  .direction-pill {
     display: none;
   }
 
-  .turn-pointer-orbit {
-    width: 210px;
-  }
-
-  .hand-tray {
-    justify-content: flex-start;
+  .bidding-overlay {
+    position: static;
+    transform: none;
+    width: 100%;
+    display: flex;
+    justify-content: center;
   }
 }
 </style>

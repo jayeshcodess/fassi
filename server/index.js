@@ -3,6 +3,7 @@ import cors from 'cors';
 import { createServer } from 'node:http';
 import { Server } from 'socket.io';
 import { RoomManager } from './roomManager.js';
+import { listGames } from './games/registry.js';
 
 const PORT = Number(process.env.PORT) || 3001;
 const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || '*';
@@ -25,8 +26,13 @@ app.get('/health', (_req, res) => {
   res.json({
     ok: true,
     activeRooms: rooms.rooms.size,
+    games: listGames().map((g) => g.id),
     uptime: Math.round(process.uptime()),
   });
+});
+
+app.get('/games', (_req, res) => {
+  res.json({ games: listGames() });
 });
 
 function handleAction(socket, ack, fn) {
@@ -45,9 +51,13 @@ function handleAction(socket, ack, fn) {
 }
 
 io.on('connection', (socket) => {
+  socket.on('listGames', (_payload = {}, ack) => {
+    handleAction(socket, ack, () => ({ games: listGames() }));
+  });
+
   socket.on('createRoom', (payload = {}, ack) => {
     handleAction(socket, ack, () =>
-      rooms.createRoom(socket, payload.playerName, payload.settings),
+      rooms.createRoom(socket, payload.playerName, payload.settings, payload.gameId),
     );
   });
 
@@ -98,27 +108,24 @@ io.on('connection', (socket) => {
     });
   });
 
+  // Generic multi-game action channel
+  socket.on('gameAction', (payload = {}, ack) => {
+    handleAction(socket, ack, () =>
+      rooms.gameAction(socket, payload.action, payload.payload ?? payload),
+    );
+  });
+
+  // Legacy direct event aliases (keep Call Break clients working seamlessly)
   socket.on('placeBid', (payload = {}, ack) => {
-    handleAction(socket, ack, () => {
-      const bid = typeof payload === 'number' ? payload : payload.bid;
-      rooms.placeBid(socket, bid);
-      return { bid };
-    });
+    handleAction(socket, ack, () => rooms.gameAction(socket, 'placeBid', payload));
   });
 
   socket.on('playCard', (payload = {}, ack) => {
-    handleAction(socket, ack, () => {
-      const cardId = typeof payload === 'string' ? payload : payload.cardId;
-      rooms.playCard(socket, cardId);
-      return { cardId };
-    });
+    handleAction(socket, ack, () => rooms.gameAction(socket, 'playCard', payload));
   });
 
   socket.on('nextRound', (_payload = {}, ack) => {
-    handleAction(socket, ack, () => {
-      rooms.nextRound(socket);
-      return { advanced: true };
-    });
+    handleAction(socket, ack, () => rooms.gameAction(socket, 'nextRound', {}));
   });
 
   socket.on('playAgain', (_payload = {}, ack) => {
@@ -134,5 +141,6 @@ io.on('connection', (socket) => {
 });
 
 httpServer.listen(PORT, () => {
-  console.log(`Call Break server listening on http://localhost:${PORT}`);
+  console.log(`Card Game Collection server listening on http://localhost:${PORT}`);
+  console.log(`Loaded games: ${listGames().map((g) => g.id).join(', ')}`);
 });

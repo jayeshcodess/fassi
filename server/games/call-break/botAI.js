@@ -2,11 +2,8 @@ import {
   TRUMP_SUIT,
   determineTrickWinner,
   getLegalCards,
-} from './gameEngine.js';
+} from './engine.js';
 
-/**
- * Estimate a sensible bid (1..handSize) based on high cards and trump strength.
- */
 export function chooseBotBid(hand, handSize) {
   let expectedTricks = 0;
   const suitCounts = { S: 0, H: 0, D: 0, C: 0 };
@@ -25,7 +22,6 @@ export function chooseBotBid(hand, handSize) {
     }
   }
 
-  // Slight bonus for void/singleton non-trump suits when holding spades.
   if (suitCounts.S > 0) {
     for (const suit of ['H', 'D', 'C']) {
       if (suitCounts[suit] === 0) expectedTricks += 0.55;
@@ -37,17 +33,12 @@ export function chooseBotBid(hand, handSize) {
   return Math.max(1, Math.min(handSize, bid));
 }
 
-/**
- * Pick a legal card for a bot.
- * Respects all server-side rules via `getLegalCards`.
- */
 export function chooseBotCard(hand, currentTrick = [], needMoreTricks = true) {
   const legal = getLegalCards(hand, currentTrick);
   if (legal.length === 1) return legal[0];
 
   const ascending = [...legal].sort((a, b) => a.value - b.value);
 
-  // Leading a trick
   if (currentTrick.length === 0) {
     if (!needMoreTricks) {
       const nonTrump = ascending.filter((c) => c.suit !== TRUMP_SUIT);
@@ -56,7 +47,6 @@ export function chooseBotCard(hand, currentTrick = [], needMoreTricks = true) {
     const nonTrump = ascending.filter((c) => c.suit !== TRUMP_SUIT);
     const highNonTrump = nonTrump.findLast((c) => c.value >= 13);
     if (highNonTrump) return highNonTrump;
-    // Lead lowest non-trump if available, else lowest trump
     return nonTrump[0] || ascending[0];
   }
 
@@ -67,7 +57,6 @@ export function chooseBotCard(hand, currentTrick = [], needMoreTricks = true) {
   });
 
   if (winningCandidates.length > 0 && needMoreTricks) {
-    // Prefer winning with non-trump first, using the cheapest winning card.
     const nonTrumpWins = winningCandidates
       .filter((c) => c.suit !== TRUMP_SUIT)
       .sort((a, b) => a.value - b.value);
@@ -76,7 +65,6 @@ export function chooseBotCard(hand, currentTrick = [], needMoreTricks = true) {
     const trumpWins = winningCandidates
       .filter((c) => c.suit === TRUMP_SUIT)
       .sort((a, b) => a.value - b.value);
-    // Avoid over-killing with a very high spade early unless current winner is already high
     if (trumpWins.length > 0 && currentWinner.card.value >= 9) {
       return trumpWins[0];
     }
@@ -86,10 +74,8 @@ export function chooseBotCard(hand, currentTrick = [], needMoreTricks = true) {
     return trumpWins[0] || ascending[0];
   }
 
-  // Try to dump the lowest non-trump card if we can't or don't want to win.
   const nonTrump = ascending.filter((c) => c.suit !== TRUMP_SUIT);
   if (nonTrump.length > 0) {
-    // If we don't need tricks, shed highest non-winning card to avoid accidental future wins
     if (!needMoreTricks) {
       const safeNonTrump = nonTrump.filter(
         (c) => !winningCandidates.some((w) => w.id === c.id),

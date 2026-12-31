@@ -12,7 +12,7 @@ import {
   determineTrickWinner,
   calculateRoundScore,
   checkGameEnd,
-} from './gameEngine.js';
+} from './engine.js';
 
 test('standard deck has 52 unique cards', () => {
   const deck = createStandardDeck();
@@ -58,25 +58,17 @@ test('leader can play any card including Spades on the very first trick', () => 
 
 test('must follow led suit if holding it, and NOT forced to beat', () => {
   const hand = [createCard('3', 'H'), createCard('A', 'S'), createCard('9', 'C')];
-  const trick = [
-    { playerId: 'p1', seatIndex: 0, card: createCard('K', 'H') },
-  ];
+  const trick = [{ playerId: 'p1', seatIndex: 0, card: createCard('K', 'H') }];
 
-  // Lower heart is allowed (NOT forced to beat)
   assert.equal(validateCardPlay(hand, '3H', trick).valid, true);
-  // Playing spade or club when holding a heart is illegal
   assert.equal(validateCardPlay(hand, 'AS', trick).valid, false);
   assert.equal(validateCardPlay(hand, '9C', trick).valid, false);
-
-  const legal = getLegalCards(hand, trick).map((c) => c.id);
-  assert.deepEqual(legal, ['3H']);
+  assert.deepEqual(getLegalCards(hand, trick).map((c) => c.id), ['3H']);
 });
 
 test('when void in led suit, player is NOT forced to cut and may discard any card', () => {
   const hand = [createCard('A', 'S'), createCard('4', 'D'), createCard('9', 'C')];
-  const trick = [
-    { playerId: 'p1', seatIndex: 0, card: createCard('K', 'H') },
-  ];
+  const trick = [{ playerId: 'p1', seatIndex: 0, card: createCard('K', 'H') }];
 
   assert.equal(validateCardPlay(hand, 'AS', trick).valid, true);
   assert.equal(validateCardPlay(hand, '4D', trick).valid, true);
