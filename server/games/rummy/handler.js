@@ -80,6 +80,8 @@ export function initPlayerState() {
     hand: [],
     groupIds: [], // array of arrays of cardIds matching hand
     turnCount: 0,
+    lastDrawnCardId: null,
+    lastDrawnSource: null, // 'closed' | 'open' | null
     dropped: false,
     dropType: null, // 'first' | 'middle' | 'wrongShow' | null
     roundScore: 0,
@@ -184,6 +186,8 @@ export function startGame(room, ctx) {
     p.hand = [];
     p.groupIds = [];
     p.turnCount = 0;
+    p.lastDrawnCardId = null;
+    p.lastDrawnSource = null;
     p.dropped = false;
     p.dropType = null;
   }
@@ -215,6 +219,8 @@ function startNewRound(room, ctx) {
     p.hand = deal.hands[idx];
     p.groupIds = [deal.hands[idx].map((c) => c.id)];
     p.turnCount = 0;
+    p.lastDrawnCardId = null;
+    p.lastDrawnSource = null;
     p.dropped = false;
     p.dropType = null;
     p.roundScore = 0;
@@ -355,6 +361,8 @@ function applyDrawClosed(room, playerId, ctx) {
     throw new Error('No cards left to draw.');
   }
   player.hand.push(card);
+  player.lastDrawnCardId = card.id;
+  player.lastDrawnSource = 'closed';
   syncGroupIdsAfterAdd(player, card.id);
   room.turnStage = 'discard';
   room.lastAction = `${player.name} drew from Closed Deck`;
@@ -369,6 +377,8 @@ function applyDrawOpen(room, playerId, ctx) {
   }
   const card = room.openPile.pop();
   player.hand.push(card);
+  player.lastDrawnCardId = card.id;
+  player.lastDrawnSource = 'open';
   syncGroupIdsAfterAdd(player, card.id);
   room.turnStage = 'discard';
   room.lastAction = `${player.name} picked ${card.isPrintedJoker ? 'Joker' : card.rank} from Open Pile`;
@@ -386,6 +396,8 @@ function applyDiscard(room, playerId, cardId, ctx) {
   syncGroupIdsAfterRemove(player, discarded.id);
   room.openPile.push(discarded);
   player.turnCount += 1;
+  player.lastDrawnCardId = null;
+  player.lastDrawnSource = null;
   room.turnStage = 'draw';
   room.lastAction = `${player.name} discarded ${discarded.isPrintedJoker ? 'Joker' : discarded.rank}`;
 
@@ -400,6 +412,8 @@ function applyDrop(room, playerId, ctx) {
   const isFirst = player.turnCount === 0;
   const penalty = isFirst ? FIRST_DROP_PENALTY : MIDDLE_DROP_PENALTY;
   player.dropped = true;
+  player.lastDrawnCardId = null;
+  player.lastDrawnSource = null;
   player.dropType = isFirst ? 'first' : 'middle';
   player.roundScore = penalty;
   room.lastAction = `${player.name} took a ${isFirst ? 'First' : 'Middle'} Drop (${penalty} pts)`;
@@ -453,6 +467,8 @@ function applyDeclare(room, playerId, payload, ctx) {
   const check = validateDeclaration(submittedGroups, room.wildRank);
   if (check.valid) {
     const [discarded] = player.hand.splice(idx, 1);
+    player.lastDrawnCardId = null;
+    player.lastDrawnSource = null;
     syncGroupIdsAfterRemove(player, discarded.id);
     room.openPile.push(discarded);
     room.lastAction = `${player.name} declared a valid Rummy!`;
@@ -462,6 +478,8 @@ function applyDeclare(room, playerId, payload, ctx) {
 
   // Wrong Show penalty (80 pts) — player is eliminated from this round
   const [discarded] = player.hand.splice(idx, 1);
+  player.lastDrawnCardId = null;
+  player.lastDrawnSource = null;
   syncGroupIdsAfterRemove(player, discarded.id);
   room.openPile.push(discarded);
   player.dropped = true;
@@ -637,6 +655,10 @@ export function serializeGameState(room, viewer) {
   const seqCount = groupDetails.filter((g) => g.type === 'pure' || g.type === 'impure').length;
   const livePenalty = calculateGroupsPenalty(myGroups, room.wildRank);
   const topOpen = room.openPile.length > 0 ? room.openPile[room.openPile.length - 1] : null;
+  const drawnCardRaw =
+    viewer.lastDrawnCardId && isViewerTurn && room.turnStage === 'discard'
+      ? viewer.hand.find((c) => c.id === viewer.lastDrawnCardId) || null
+      : null;
 
   return {
     gameId: meta.id,
@@ -667,6 +689,9 @@ export function serializeGameState(room, viewer) {
       pureCount,
       seqCount,
       livePenalty,
+      lastDrawnCardId: drawnCardRaw ? drawnCardRaw.id : null,
+      lastDrawnSource: drawnCardRaw ? viewer.lastDrawnSource : null,
+      lastDrawnCard: drawnCardRaw ? { ...drawnCardRaw, isWild: isJoker(drawnCardRaw, room.wildRank) } : null,
       totalScore: viewer.totalScore,
       roundScore: viewer.roundScore,
       dropped: viewer.dropped,

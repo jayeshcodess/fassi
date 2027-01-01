@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useGameStore } from '../../stores/gameStore.js';
 import PlayingCard from '../../components/PlayingCard.vue';
 
@@ -8,6 +8,12 @@ const selectedIds = ref([]);
 const showRules = ref(false);
 const confirmDrop = ref(false);
 const confirmWrongShow = ref(false);
+
+// Unified pointer-based drag & drop (works on desktop mouse and mobile touch)
+const dragState = ref(null); // { ids, primaryCard, startX, startY, x, y, moved }
+const dropTarget = ref(null); // { type: 'card', groupIdx, cardIdx, side: 'before'|'after', insertIndex } | { type: 'group', groupIdx, insertIndex } | { type: 'new' }
+let suppressClick = false;
+const DRAG_THRESHOLD_PX = 7;
 
 const gs = computed(() => store.gameState);
 const me = computed(() => gs.value?.me || null);
@@ -85,6 +91,10 @@ function groupLabel(type) {
 }
 
 function toggleSelect(card) {
+  if (suppressClick) {
+    suppressClick = false;
+    return;
+  }
   const idx = selectedIds.value.indexOf(card.id);
   if (idx >= 0) {
     selectedIds.value.splice(idx, 1);
@@ -92,6 +102,178 @@ function toggleSelect(card) {
     selectedIds.value.push(card.id);
   }
 }
+
+const isDragging = computed(() => Boolean(dragState.value?.moved));
+const draggedIdSet = computed(() => new Set(isDragging.value ? dragState.value.ids : []));
+
+function groupsEqual(a, b) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i].length !== b[i].length) return false;
+    for (let j = 0; j < a[i].length; j += 1) {
+      if (a[i][j] !== b[i][j]) return false;
+    }
+  }
+  return true;
+}
+
+function getDropTargetAtPoint(clientX, clientY) {
+  const el = document.elementFromPoint(clientX, clientY);
+  if (!el) return null;
+
+  if (el.closest('[data-rummy-new-group="true"]')) {
+    return { type: 'new' };
+  }
+
+  const slotEl = el.closest('[data-rummy-card-index]');
+  if (slotEl) {
+    const groupIdx = Number(slotEl.dataset.rummyGroup);
+    const cardIdx = Number(slotEl.dataset.rummyCardIndex);
+    const rect = slotEl.getBoundingClientRect();
+    const isBefore = clientX < rect.left + rect.width / 2;
+    return {
+      type: 'card',
+      groupIdx,
+      cardIdx,
+      side: isBefore ? 'before' : 'after',
+      insertIndex: isBefore ? cardIdx : cardIdx + 1,
+    };
+  }
+
+  const groupEl = el.closest('[data-rummy-group]');
+  if (groupEl) {
+    const groupIdx = Number(groupEl.dataset.rummyGroup);
+    const group = me.value?.groups?.[groupIdx];
+    return {
+      type: 'group',
+      groupIdx,
+      insertIndex: group ? group.cards.length : 0,
+    };
+  }
+
+  return null;
+}
+
+function applyDrop(dragIds, target) {
+  if (!target || !me.value) return;
+  const groups = buildGroupIdArrays();
+  const dragSet = new Set(dragIds);
+  // Preserve dragged cards' visual order from current groups
+  const orderedDragIds = groups.flat().filter((id) => dragSet.has(id));
+  if (orderedDragIds.length === 0) return;
+
+  let next = [];
+  if (target.type === 'new') {
+    next = groups
+      .map((g) => g.filter((id) => !dragSet.has(id)))
+      .filter((g) => g.length > 0);
+    next.push(orderedDragIds);
+  } else {
+    const targetGroupIdx = target.groupIdx;
+    const rawInsertIndex = target.insertIndex;
+    const targetGroup = groups[targetGroupIdx];
+    if (!targetGroup) return;
+
+    const removedBefore = targetGroup
+      .slice(0, rawInsertIndex)
+      .filter((id) => dragSet.has(id)).length;
+    const adjustedIndex = rawInsertIndex - removedBefore;
+
+    groups.forEach((g, idx) => {
+      const filtered = g.filter((id) => !dragSet.has(id));
+      if (idx === targetGroupIdx) {
+        const clamped = Math.max(0, Math.min(filtered.length, adjustedIndex));
+        filtered.splice(clamped, 0, ...orderedDragIds);
+      }
+      if (filtered.length > 0) next.push(filtered);
+    });
+  }
+
+  if (!groupsEqual(groups, next)) {
+    selectedIds.value = [];
+    store.rummySaveGroups(next);
+  }
+}
+
+function onPointerMove(e) {
+  if (!dragState.value) return;
+  const dx = e.clientX - dragState.value.startX;
+  const dy = e.clientY - dragState.value.startY;
+  const moved = dragState.value.moved || Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX;
+  dragState.value = {
+    ...dragState.value,
+    x: e.clientX,
+    y: e.clientY,
+    moved,
+  };
+  if (moved) {
+    e.preventDefault();
+    dropTarget.value = getDropTargetAtPoint(e.clientX, e.clientY);
+  }
+}
+
+function finishPointerDrag(commit) {
+  window.removeEventListener('pointermove', onPointerMove);
+  window.removeEventListener('pointerup', onPointerUp);
+  window.removeEventListener('pointercancel', onPointerCancel);
+
+  const ds = dragState.value;
+  const dt = dropTarget.value;
+  dragState.value = null;
+  dropTarget.value = null;
+
+  if (ds?.moved) {
+    suppressClick = true;
+    setTimeout(() => {
+      suppressClick = false;
+    }, 120);
+    if (commit && dt) {
+      applyDrop(ds.ids, dt);
+    }
+  }
+}
+
+function onPointerUp() {
+  finishPointerDrag(true);
+}
+
+function onPointerCancel() {
+  finishPointerDrag(false);
+}
+
+function startCardDrag(e, card) {
+  if (e.button !== undefined && e.button !== 0) return;
+  const ids = selectedSet.value.has(card.id) ? [...selectedIds.value] : [card.id];
+  dragState.value = {
+    ids,
+    primaryCard: card,
+    startX: e.clientX,
+    startY: e.clientY,
+    x: e.clientX,
+    y: e.clientY,
+    moved: false,
+  };
+  dropTarget.value = null;
+  window.addEventListener('pointermove', onPointerMove, { passive: false });
+  window.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('pointercancel', onPointerCancel);
+}
+
+function isDropBefore(gIdx, cIdx) {
+  const dt = dropTarget.value;
+  return Boolean(dt && dt.type === 'card' && dt.groupIdx === gIdx && dt.cardIdx === cIdx && dt.side === 'before');
+}
+
+function isDropAfter(gIdx, cIdx) {
+  const dt = dropTarget.value;
+  return Boolean(dt && dt.type === 'card' && dt.groupIdx === gIdx && dt.cardIdx === cIdx && dt.side === 'after');
+}
+
+onBeforeUnmount(() => {
+  window.removeEventListener('pointermove', onPointerMove);
+  window.removeEventListener('pointerup', onPointerUp);
+  window.removeEventListener('pointercancel', onPointerCancel);
+});
 
 function clearSelection() {
   selectedIds.value = [];
@@ -132,6 +314,12 @@ async function handleDiscard() {
   const id = singleSelectedId.value;
   selectedIds.value = [];
   await store.rummyDiscard(id);
+}
+
+async function handleQuickDiscard(card) {
+  if (!me.value?.canDiscard || isDragging.value || !card?.id) return;
+  selectedIds.value = selectedIds.value.filter((id) => id !== card.id);
+  await store.rummyDiscard(card.id);
 }
 
 async function handleDeclare(force = false) {
@@ -274,6 +462,34 @@ function statusPill(p) {
           </span>
         </div>
 
+        <!-- Just Drew Showcase (so you immediately see what you picked from Closed/Open) -->
+        <Transition name="fade">
+          <div
+            v-if="me?.canDiscard && me?.lastDrawnCard"
+            class="deck-cluster drawn-cluster"
+          >
+            <div
+              class="drawn-slot"
+              title="Click to select · Right-click to discard immediately"
+              @contextmenu.prevent="handleQuickDiscard(me.lastDrawnCard)"
+            >
+              <span class="drawn-new-tag">NEW</span>
+              <PlayingCard
+                :card="me.lastDrawnCard"
+                size="lg"
+                :playable="true"
+                :selected="selectedSet.has(me.lastDrawnCard.id)"
+                :is-wild="Boolean(me.lastDrawnCard.isWild)"
+                trump-suit="NONE"
+                @select="toggleSelect"
+              />
+            </div>
+            <span class="pile-lbl drawn-lbl">
+              Just Drew · {{ me.lastDrawnSource === 'open' ? 'Open' : 'Closed' }}
+            </span>
+          </div>
+        </Transition>
+
         <!-- Finish / Declare Slot -->
         <div class="deck-cluster">
           <button
@@ -347,19 +563,23 @@ function statusPill(p) {
       </div>
 
       <!-- Card Groups Tray -->
-      <div class="groups-tray">
+      <div class="groups-tray" :class="{ 'is-dragging': isDragging }">
         <div
           v-for="(group, gIdx) in me.groups"
           :key="gIdx"
           class="meld-group"
-          :class="`type-${group.type}`"
+          :class="[
+            `type-${group.type}`,
+            { 'drag-over': isDragging && dropTarget?.type === 'group' && dropTarget?.groupIdx === gIdx },
+          ]"
+          :data-rummy-group="gIdx"
         >
           <div class="mg-head">
             <span class="mg-badge" :class="`type-${group.type}`">
               {{ group.type === 'invalid' ? '✗' : '✓' }} {{ groupLabel(group.type) }}
             </span>
             <button
-              v-if="selectedIds.length > 0"
+              v-if="selectedIds.length > 0 && !isDragging"
               type="button"
               class="mg-move-btn"
               @click="moveSelectedToGroup(gIdx)"
@@ -372,8 +592,22 @@ function statusPill(p) {
               v-for="(card, cIdx) in group.cards"
               :key="card.id"
               class="mg-card-slot"
-              :class="{ first: cIdx === 0 }"
+              :class="{
+                first: cIdx === 0,
+                dragging: draggedIdSet.has(card.id),
+                'just-drawn': me?.lastDrawnCardId === card.id,
+                'drop-before': isDropBefore(gIdx, cIdx),
+                'drop-after': isDropAfter(gIdx, cIdx),
+                'quick-discard': Boolean(me?.canDiscard && !isDragging),
+              }"
+              :title="me?.canDiscard ? 'Click to select · Drag to reorder · Right-click to discard' : 'Click to select · Drag to reorder'"
+              :data-rummy-group="gIdx"
+              :data-rummy-card-index="cIdx"
+              @pointerdown="startCardDrag($event, card)"
+              @contextmenu.prevent="handleQuickDiscard(card)"
             >
+              <span v-if="me?.lastDrawnCardId === card.id && !isDragging" class="new-card-badge">NEW</span>
+              <span v-if="me?.canDiscard && !isDragging" class="rmb-tip">RMB Discard</span>
               <PlayingCard
                 :card="card"
                 size="md"
@@ -386,6 +620,35 @@ function statusPill(p) {
             </div>
           </div>
         </div>
+
+        <div
+          v-if="isDragging"
+          class="new-group-drop"
+          :class="{ active: dropTarget?.type === 'new' }"
+          data-rummy-new-group="true"
+        >
+          <span class="ng-plus">+</span>
+          <span>New Group</span>
+        </div>
+      </div>
+
+      <p class="drag-hint">
+        Drag cards to reorder or move between groups · Tap to select · Right-click a card to discard on your turn
+      </p>
+
+      <!-- Floating Drag Ghost -->
+      <div
+        v-if="isDragging && dragState?.primaryCard"
+        class="drag-ghost"
+        :style="{ left: `${dragState.x}px`, top: `${dragState.y}px` }"
+      >
+        <PlayingCard
+          :card="dragState.primaryCard"
+          size="md"
+          :is-wild="Boolean(dragState.primaryCard.isWild)"
+          trump-suit="NONE"
+        />
+        <span v-if="dragState.ids.length > 1" class="drag-count">{{ dragState.ids.length }}</span>
       </div>
 
       <!-- Action Bar -->
@@ -765,6 +1028,34 @@ function statusPill(p) {
 .pile-lbl { font-size: 0.72rem; font-weight: 700; color: var(--text-muted); }
 .no-pick { color: #fca5a5; font-size: 0.66rem; }
 
+.drawn-slot {
+  position: relative;
+  border-radius: 15px;
+  padding: 2px;
+  box-shadow: 0 0 0 2px #34d399, 0 0 26px rgba(52, 211, 153, 0.5);
+  animation: drawnPulse 1.8s ease-in-out infinite;
+}
+@keyframes drawnPulse {
+  0%, 100% { box-shadow: 0 0 0 2px #34d399, 0 0 18px rgba(52, 211, 153, 0.35); }
+  50% { box-shadow: 0 0 0 3px #6ee7b7, 0 0 30px rgba(52, 211, 153, 0.65); }
+}
+.drawn-new-tag {
+  position: absolute;
+  top: -10px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #34d399, #059669);
+  color: #052e16;
+  font-size: 0.58rem;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  z-index: 6;
+  pointer-events: none;
+}
+.drawn-lbl { color: #6ee7b7; }
+
 .status-ribbon {
   padding: 0.35rem 0.9rem;
   border-radius: 999px;
@@ -834,6 +1125,10 @@ function statusPill(p) {
 .meld-group.type-impure { border-color: rgba(45, 212, 191, 0.48); background: rgba(17, 94, 89, 0.22); }
 .meld-group.type-set { border-color: rgba(250, 204, 21, 0.48); background: rgba(113, 63, 18, 0.22); }
 .meld-group.type-invalid { border-color: rgba(248, 113, 113, 0.35); }
+.meld-group.drag-over {
+  border-color: #facc15;
+  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.35), 0 0 20px rgba(234, 179, 8, 0.25);
+}
 
 .mg-head {
   display: flex;
@@ -864,13 +1159,141 @@ function statusPill(p) {
   cursor: pointer;
 }
 
+.new-group-drop {
+  min-width: 96px;
+  min-height: 142px;
+  padding: 0.7rem 0.9rem;
+  border-radius: 13px;
+  border: 2px dashed rgba(250, 204, 21, 0.48);
+  background: rgba(234, 179, 8, 0.08);
+  color: var(--accent-gold-soft);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  font-size: 0.72rem;
+  font-weight: 800;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.14s ease;
+}
+.new-group-drop.active {
+  border-color: #facc15;
+  background: rgba(234, 179, 8, 0.24);
+  transform: scale(1.04);
+  box-shadow: 0 0 24px rgba(250, 204, 21, 0.38);
+}
+.ng-plus { font-size: 1.5rem; line-height: 1; }
+
 .mg-cards {
   display: flex;
   align-items: flex-end;
   padding-top: 10px;
 }
-.mg-card-slot { margin-left: -18px; }
+.mg-card-slot {
+  position: relative;
+  margin-left: -18px;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.mg-card-slot:active { cursor: grabbing; }
+.mg-card-slot:hover { z-index: 32; }
 .mg-card-slot.first { margin-left: 0; }
+.mg-card-slot.just-drawn :deep(.playing-card) {
+  border-color: #34d399;
+  box-shadow:
+    0 0 0 2px rgba(52, 211, 153, 0.65),
+    0 0 18px rgba(52, 211, 153, 0.42),
+    0 10px 22px rgba(0, 0, 0, 0.4);
+}
+.new-card-badge {
+  position: absolute;
+  top: -16px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #34d399, #059669);
+  color: #052e16;
+  font-size: 0.52rem;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 38;
+}
+.rmb-tip {
+  position: absolute;
+  bottom: -18px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(127, 29, 29, 0.92);
+  border: 1px solid rgba(248, 113, 113, 0.65);
+  color: #fecaca;
+  font-size: 0.56rem;
+  font-weight: 800;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+  z-index: 45;
+}
+.mg-card-slot.quick-discard:hover .rmb-tip {
+  opacity: 1;
+}
+.mg-card-slot.dragging { opacity: 0.28; }
+.mg-card-slot.drop-before::before,
+.mg-card-slot.drop-after::after {
+  content: '';
+  position: absolute;
+  top: -6px;
+  bottom: -4px;
+  width: 4px;
+  border-radius: 99px;
+  background: #facc15;
+  box-shadow: 0 0 12px rgba(250, 204, 21, 0.9);
+  z-index: 40;
+  pointer-events: none;
+}
+.mg-card-slot.drop-before::before { left: -4px; }
+.mg-card-slot.drop-after::after { right: -4px; }
+
+.groups-tray.is-dragging {
+  border-color: rgba(250, 204, 21, 0.32);
+}
+
+.drag-hint {
+  margin: -0.25rem 0 0;
+  text-align: center;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.drag-ghost {
+  position: fixed;
+  z-index: 250;
+  pointer-events: none;
+  transform: translate(-50%, -55%) rotate(4deg) scale(1.06);
+  filter: drop-shadow(0 18px 28px rgba(0, 0, 0, 0.6));
+}
+.drag-count {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #facc15, #ca8a04);
+  color: #16130b;
+  font-size: 0.76rem;
+  font-weight: 900;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.45);
+}
 
 .action-bar {
   display: flex;
