@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import { io } from 'socket.io-client';
 import { FALLBACK_GAMES } from '../games/catalog.js';
+import { getSuitMeta } from '../utils/cards.js';
 
 const SESSION_KEY = 'card_collection_session_v1';
 const LEGACY_SESSION_KEY = 'call_break_session_v1';
@@ -199,9 +200,31 @@ export const useGameStore = defineStore('game', {
         }, 1600);
       });
 
-      socket.on('cardSwapped', ({ pullerName, victimName }) => {
-        this.showToast(`${pullerName} pulled 1 card from ${victimName} and returned a card.`, 'info', 2600);
-      });
+      socket.on(
+        'cardSwapped',
+        ({ pullerId, pullerName, victimId, victimName, pulledCard, returnedCard }) => {
+          const fmt = (c) => `${c.rank}${getSuitMeta(c.suit).symbol}`;
+          if (pulledCard && returnedCard && victimId === this.playerId) {
+            this.showToast(
+              `${pullerName} took your ${fmt(pulledCard)} and gave you ${fmt(returnedCard)}.`,
+              'info',
+              5000,
+            );
+          } else if (pulledCard && returnedCard && pullerId === this.playerId) {
+            this.showToast(
+              `You took ${fmt(pulledCard)} from ${victimName} and gave ${fmt(returnedCard)}.`,
+              'info',
+              4200,
+            );
+          } else {
+            this.showToast(
+              `${pullerName} pulled 1 card from ${victimName} and returned a card.`,
+              'info',
+              2600,
+            );
+          }
+        },
+      );
 
       socket.on('turnSkipped', ({ playerId, playerName }) => {
         const isMe = playerId === this.playerId;

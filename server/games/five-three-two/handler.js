@@ -283,17 +283,33 @@ function applyReturnCard(room, playerId, cardId, ctx) {
   puller.hand = sortFiveThreeTwoHand(puller.hand, room.trumpSuit);
   victim.hand = sortFiveThreeTwoHand(victim.hand, room.trumpSuit);
 
-  room.completedPullsThisRound.push({
+  const swapRecord = {
     pullerId: puller.id,
     pullerName: puller.name,
     victimId: victim.id,
     victimName: victim.name,
-  });
+    pulledCard: { ...room.activePull.pulledCard },
+    returnedCard: { ...returnedCard },
+  };
+  room.completedPullsThisRound.push(swapRecord);
 
-  ctx.io.to(room.code).emit('cardSwapped', {
-    pullerName: puller.name,
-    victimName: victim.name,
-  });
+  // Only reveal the swapped cards to the puller and victim; bystanders see names only.
+  for (const p of room.players) {
+    if (p.isBot || !p.connected || !p.socketId) continue;
+    const isParticipant = p.id === puller.id || p.id === victim.id;
+    ctx.io.to(p.socketId).emit('cardSwapped', {
+      pullerId: puller.id,
+      pullerName: puller.name,
+      victimId: victim.id,
+      victimName: victim.name,
+      ...(isParticipant
+        ? {
+            pulledCard: { ...swapRecord.pulledCard },
+            returnedCard: { ...swapRecord.returnedCard },
+          }
+        : {}),
+    });
+  }
 
   advancePullQueue(room, ctx);
 }
@@ -554,6 +570,7 @@ export function serializeGameState(room, viewer) {
   let activePullView = null;
   if (room.activePull) {
     const isPuller = room.activePull.pullerId === viewer.id;
+    const isVictim = room.activePull.victimId === viewer.id;
     const victim = room.players.find((p) => p.id === room.activePull.victimId);
     activePullView = {
       pullerId: room.activePull.pullerId,
@@ -563,11 +580,31 @@ export function serializeGameState(room, viewer) {
       victimCardCount: victim?.hand.length ?? 0,
       stage: room.activePull.stage,
       remainingAfter: room.pendingPulls.length,
-      // Only reveal the stolen card to the puller during return stage
+      // Reveal the stolen card to the puller and victim only (never bystanders)
       pulledCard:
-        isPuller && room.activePull.pulledCard ? { ...room.activePull.pulledCard } : null,
+        (isPuller || isVictim) && room.activePull.pulledCard
+          ? { ...room.activePull.pulledCard }
+          : null,
     };
   }
+
+  const completedPullsView = room.completedPullsThisRound.map((swap) => {
+    const isParticipant = swap.pullerId === viewer.id || swap.victimId === viewer.id;
+    const base = {
+      pullerId: swap.pullerId,
+      pullerName: swap.pullerName,
+      victimId: swap.victimId,
+      victimName: swap.victimName,
+    };
+    if (!isParticipant || !swap.pulledCard || !swap.returnedCard) {
+      return base;
+    }
+    return {
+      ...base,
+      pulledCard: { ...swap.pulledCard },
+      returnedCard: { ...swap.returnedCard },
+    };
+  });
 
   return {
     gameId: meta.id,
@@ -595,7 +632,7 @@ export function serializeGameState(room, viewer) {
     })),
     lastTrick: room.lastTrick,
     activePull: activePullView,
-    completedPullsThisRound: room.completedPullsThisRound,
+    completedPullsThisRound: completedPullsView,
     roundHistory: room.roundHistory,
     lastRoundSummary: room.lastRoundSummary,
     gameResult: room.gameResult,

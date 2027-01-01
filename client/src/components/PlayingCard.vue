@@ -31,12 +31,20 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  trumpSuit: {
+    type: String,
+    default: null, // Optional dynamic trump suit; falls back to Spades (Call Break) when null
+  },
 });
 
 const emit = defineEmits(['select']);
 
 const suitMeta = computed(() => getSuitMeta(props.card.suit));
 const isCourt = computed(() => ['J', 'Q', 'K', 'A'].includes(props.card.rank));
+const isCardTrump = computed(() =>
+  props.trumpSuit ? props.card.suit === props.trumpSuit : props.card.suit === 'S',
+);
+const cutBadgeText = computed(() => (props.trumpSuit ? 'TRUMP' : 'CUT'));
 
 function onClick() {
   if (!props.playable || props.dimmed) return;
@@ -55,15 +63,15 @@ function onClick() {
         playable: playable && !dimmed,
         dimmed,
         winning,
-        trump: card.suit === 'S',
+        trump: isCardTrump,
         'led-card': ledSuit,
       },
     ]"
     :disabled="dimmed || !playable"
-    :aria-label="`${card.rank} of ${suitMeta.name}${card.suit === 'S' ? ' (CUT trump)' : ''}`"
+    :aria-label="`${card.rank} of ${suitMeta.name}${isCardTrump ? (trumpSuit ? ' (TRUMP)' : ' (CUT trump)') : ''}`"
     @click="onClick"
   >
-    <span v-if="showCutBadge && card.suit === 'S'" class="cut-badge">CUT</span>
+    <span v-if="showCutBadge && isCardTrump" class="cut-badge">{{ cutBadgeText }}</span>
     <span v-if="winning" class="win-badge">WIN</span>
 
     <span class="corner top-left">

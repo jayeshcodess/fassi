@@ -1,10 +1,11 @@
 <script setup>
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { useGameStore } from '../../stores/gameStore.js';
 import { getSuitMeta } from '../../utils/cards.js';
 import PlayingCard from '../../components/PlayingCard.vue';
 
 const store = useGameStore();
+const dismissedSwapRound = ref(null);
 const gs = computed(() => store.gameState);
 const me = computed(() => store.mePlayer);
 const myHand = computed(() => store.myHand);
@@ -38,6 +39,27 @@ const isMyPlayingTurn = computed(
 
 const isPuller = computed(
   () => gs.value?.phase === 'pulling' && gs.value?.activePull?.pullerId === store.playerId,
+);
+
+const isVictim = computed(
+  () => gs.value?.phase === 'pulling' && gs.value?.activePull?.victimId === store.playerId,
+);
+
+const myCompletedSwaps = computed(() =>
+  (gs.value?.completedPullsThisRound || []).filter(
+    (s) =>
+      (s.pullerId === store.playerId || s.victimId === store.playerId) &&
+      s.pulledCard &&
+      s.returnedCard,
+  ),
+);
+
+const showSwapSummary = computed(
+  () =>
+    gs.value?.phase === 'playing' &&
+    gs.value?.trickNumber <= 1 &&
+    myCompletedSwaps.value.length > 0 &&
+    dismissedSwapRound.value !== gs.value?.roundNumber,
 );
 
 const isTrumpChooser = computed(
@@ -277,6 +299,7 @@ const statusText = computed(() => {
                   size="lg"
                   :winning="play.card.id === gs.winningCardId"
                   :led-suit="i === 0"
+                  :trump-suit="gs.trumpSuit || 'NONE'"
                 />
                 <span class="trick-owner">
                   {{ play.playerId === store.playerId ? 'You' : play.playerName.split(' ')[0] }}
@@ -294,6 +317,54 @@ const statusText = computed(() => {
 
     <!-- Bottom dock & hand -->
     <footer class="player-dock">
+      <Transition name="fade">
+        <div v-if="showSwapSummary" class="swap-summary-bar panel-card">
+          <div class="ss-head">
+            <span class="kicker">YOUR CARD SWAP{{ myCompletedSwaps.length > 1 ? 'S' : '' }}</span>
+            <button
+              type="button"
+              class="ss-close"
+              aria-label="Dismiss swap summary"
+              @click="dismissedSwapRound = gs.roundNumber"
+            >
+              Got it ×
+            </button>
+          </div>
+          <div class="ss-list">
+            <div v-for="(swap, idx) in myCompletedSwaps" :key="idx" class="ss-row">
+              <div class="ss-pair">
+                <span class="ss-tag" :class="swap.victimId === store.playerId ? 'lost' : 'gained'">
+                  {{ swap.victimId === store.playerId ? 'Taken' : 'Took' }}
+                </span>
+                <PlayingCard
+                  :card="swap.pulledCard"
+                  size="sm"
+                  :trump-suit="gs.trumpSuit || 'NONE'"
+                />
+              </div>
+              <span class="ss-arrow">→</span>
+              <div class="ss-pair">
+                <span class="ss-tag" :class="swap.victimId === store.playerId ? 'gained' : 'lost'">
+                  {{ swap.victimId === store.playerId ? 'Received' : 'Gave' }}
+                </span>
+                <PlayingCard
+                  :card="swap.returnedCard"
+                  size="sm"
+                  :trump-suit="gs.trumpSuit || 'NONE'"
+                />
+              </div>
+              <span class="ss-who">
+                {{
+                  swap.victimId === store.playerId
+                    ? `with ${swap.pullerName}`
+                    : `with ${swap.victimName}`
+                }}
+              </span>
+            </div>
+          </div>
+        </div>
+      </Transition>
+
       <div v-if="me" class="me-strip" :class="{ active: store.isMyTurn }">
         <div class="me-id">
           <span class="me-av">{{ me.name.slice(0, 1).toUpperCase() }}</span>
@@ -340,6 +411,7 @@ const statusText = computed(() => {
               size="md"
               :playable="isCardPlayable(card)"
               :dimmed="isCardDimmed(card)"
+              :trump-suit="gs.trumpSuit || 'NONE'"
               :show-cut-badge="Boolean(gs.trumpSuit && card.suit === gs.trumpSuit && (idx === 0 || myHand[idx - 1].suit !== gs.trumpSuit))"
               @select="(c) => isCardPlayable(c) && store.playCard(c.id)"
             />
@@ -352,9 +424,15 @@ const statusText = computed(() => {
     <Transition name="fade">
       <div v-if="gs.phase === 'pulling' && gs.activePull" class="modal-backdrop">
         <div class="modal-card panel-card pull-modal">
-          <span class="kicker">
-            CARD PULL · {{ gs.activePull.remainingAfter + 1 }} LEFT
-          </span>
+          <div class="pull-modal-top">
+            <span class="kicker">
+              CARD PULL · {{ gs.activePull.remainingAfter + 1 }} LEFT
+            </span>
+            <span v-if="trumpMeta" class="modal-trump-pill" :class="`col-${trumpMeta.color}`">
+              <span class="mtp-lbl">TRUMP</span>
+              <span class="mtp-suit">{{ trumpMeta.symbol }} {{ trumpMeta.name }}</span>
+            </span>
+          </div>
 
           <template v-if="isPuller && gs.activePull.stage === 'pick'">
             <h2>Pull a card from {{ gs.activePull.victimName }}</h2>
@@ -381,18 +459,49 @@ const statusText = computed(() => {
             <h2>You pulled this card!</h2>
             <p class="modal-sub">
               Now choose <strong>1 card from your own hand</strong> to return to {{ gs.activePull.victimName }}.
+              <span v-if="trumpMeta" class="trump-tip">
+                (Trump is <strong>{{ trumpMeta.symbol }} {{ trumpMeta.name }}</strong>)
+              </span>
             </p>
             <div v-if="gs.activePull.pulledCard" class="pulled-showcase">
-              <PlayingCard :card="gs.activePull.pulledCard" size="lg" :winning="true" />
+              <PlayingCard
+                :card="gs.activePull.pulledCard"
+                size="lg"
+                :winning="true"
+                :trump-suit="gs.trumpSuit || 'NONE'"
+              />
             </div>
             <div class="return-grid">
               <PlayingCard
-                v-for="card in myHand"
+                v-for="(card, idx) in myHand"
                 :key="card.id"
                 :card="card"
                 size="sm"
                 :playable="true"
+                :trump-suit="gs.trumpSuit || 'NONE'"
+                :show-cut-badge="Boolean(gs.trumpSuit && card.suit === gs.trumpSuit && (idx === 0 || myHand[idx - 1].suit !== gs.trumpSuit))"
                 @select="(c) => store.returnCard(c.id)"
+              />
+            </div>
+          </template>
+
+          <template v-else-if="isVictim && gs.activePull.stage === 'pick'">
+            <h2>{{ gs.activePull.pullerName }} is stealing from you</h2>
+            <p class="modal-sub">
+              They are about to pick 1 random face-down card from your hand.
+            </p>
+          </template>
+
+          <template v-else-if="isVictim && gs.activePull.stage === 'return'">
+            <h2>{{ gs.activePull.pullerName }} pulled this card from you</h2>
+            <p class="modal-sub">
+              Waiting for <strong>{{ gs.activePull.pullerName }}</strong> to choose 1 card to give back…
+            </p>
+            <div v-if="gs.activePull.pulledCard" class="pulled-showcase">
+              <PlayingCard
+                :card="gs.activePull.pulledCard"
+                size="lg"
+                :trump-suit="gs.trumpSuit || 'NONE'"
               />
             </div>
           </template>
@@ -405,6 +514,42 @@ const statusText = computed(() => {
               <strong>{{ gs.activePull.victimName }}</strong>…
             </p>
           </template>
+
+          <div v-if="myCompletedSwaps.length" class="pull-history">
+            <span class="kicker">YOUR SWAPS THIS ROUND</span>
+            <div class="ss-list">
+              <div v-for="(swap, idx) in myCompletedSwaps" :key="idx" class="ss-row">
+                <div class="ss-pair">
+                  <span class="ss-tag" :class="swap.victimId === store.playerId ? 'lost' : 'gained'">
+                    {{ swap.victimId === store.playerId ? 'Taken' : 'Took' }}
+                  </span>
+                  <PlayingCard
+                    :card="swap.pulledCard"
+                    size="sm"
+                    :trump-suit="gs.trumpSuit || 'NONE'"
+                  />
+                </div>
+                <span class="ss-arrow">→</span>
+                <div class="ss-pair">
+                  <span class="ss-tag" :class="swap.victimId === store.playerId ? 'gained' : 'lost'">
+                    {{ swap.victimId === store.playerId ? 'Received' : 'Gave' }}
+                  </span>
+                  <PlayingCard
+                    :card="swap.returnedCard"
+                    size="sm"
+                    :trump-suit="gs.trumpSuit || 'NONE'"
+                  />
+                </div>
+                <span class="ss-who">
+                  {{
+                    swap.victimId === store.playerId
+                      ? `with ${swap.pullerName}`
+                      : `with ${swap.victimName}`
+                  }}
+                </span>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </Transition>
@@ -973,10 +1118,124 @@ const statusText = computed(() => {
   text-align: center;
 }
 .pull-modal { width: min(640px, 100%); }
+.pull-modal-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.45rem;
+}
+.modal-trump-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.28rem 0.75rem;
+  border-radius: 999px;
+  background: linear-gradient(155deg, #ffffff 0%, #f4f1e8 100%);
+  border: 2px solid #facc15;
+  box-shadow: 0 0 18px rgba(234, 179, 8, 0.35);
+  font-size: 0.82rem;
+  font-weight: 800;
+}
+.mtp-lbl {
+  font-size: 0.62rem;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  color: #16130b;
+  background: linear-gradient(135deg, #facc15, #ca8a04);
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+.trump-tip {
+  color: var(--accent-gold-soft);
+}
 .kicker { font-size: 0.7rem; font-weight: 800; letter-spacing: 0.14em; color: var(--accent-gold-soft); }
 .modal-card h2 { margin: 0.25rem 0 0; font-family: var(--font-display); font-size: 1.65rem; }
 .modal-sub { margin: 0.3rem 0 1rem; color: var(--text-muted); font-size: 0.9rem; }
 .trophy { font-size: 2.4rem; }
+
+.pull-history,
+.swap-summary-bar {
+  border-radius: 14px;
+  background: rgba(5, 16, 14, 0.82);
+  border: 1px solid rgba(201, 161, 85, 0.34);
+  padding: 0.65rem 0.9rem;
+}
+.pull-history {
+  margin-top: 1rem;
+  text-align: left;
+}
+.swap-summary-bar {
+  width: min(680px, 100%);
+  padding: 0.55rem 0.85rem;
+}
+.ss-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.4rem;
+}
+.ss-close {
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-main);
+  font-size: 0.72rem;
+  font-weight: 700;
+  border-radius: 999px;
+  padding: 0.18rem 0.62rem;
+  cursor: pointer;
+}
+.ss-close:hover {
+  border-color: rgba(250, 204, 21, 0.55);
+  color: var(--accent-gold-soft);
+}
+.ss-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem 1.2rem;
+  margin-top: 0.3rem;
+}
+.ss-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.ss-pair {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2rem;
+}
+.ss-tag {
+  font-size: 0.6rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+.ss-tag.lost {
+  background: rgba(248, 113, 113, 0.2);
+  color: #fca5a5;
+}
+.ss-tag.gained {
+  background: rgba(52, 211, 153, 0.2);
+  color: #6ee7b7;
+}
+.ss-arrow {
+  font-size: 1.05rem;
+  font-weight: 900;
+  color: var(--accent-gold-soft);
+}
+.ss-who {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
 
 .blind-row {
   display: flex;
@@ -1003,10 +1262,10 @@ const statusText = computed(() => {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 0.45rem;
-  max-height: 220px;
+  gap: 0.65rem 0.45rem;
+  max-height: 240px;
   overflow-y: auto;
-  padding: 0.4rem;
+  padding: 0.85rem 0.4rem 0.4rem;
 }
 
 .res-table { width: 100%; border-collapse: collapse; margin-top: 0.85rem; text-align: left; font-size: 0.9rem; }

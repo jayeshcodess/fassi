@@ -10,6 +10,7 @@ import {
   createCard,
   checkGameEnd,
 } from './engine.js';
+import { serializeGameState, initRoomState, initPlayerState } from './handler.js';
 
 test('30-card deck excludes 2-6 and 7C/7D while keeping 7S and 7H', () => {
   const deck = createThirtyCardDeck();
@@ -75,4 +76,58 @@ test('checkGameEnd picks highest cumulative net trick score', () => {
   const end = checkGameEnd(players, 3, { maxRounds: 3 });
   assert.equal(end.ended, true);
   assert.deepEqual(end.winners.map((w) => w.id), ['b']);
+});
+
+test('serializeGameState reveals pulled and returned cards only to puller and victim', () => {
+  const puller = { id: 'p1', name: 'Puller', isBot: false, connected: true, ...initPlayerState() };
+  const victim = { id: 'p2', name: 'Victim', isBot: false, connected: true, ...initPlayerState() };
+  const bystander = { id: 'p3', name: 'Other', isBot: false, connected: true, ...initPlayerState() };
+
+  const pulledCard = createCard('A', 'H');
+  const returnedCard = createCard('8', 'C');
+
+  const room = {
+    code: 'TEST1',
+    hostId: 'p1',
+    phase: 'pulling',
+    settings: { maxRounds: 3, enablePulling: true },
+    players: [puller, victim, bystander],
+    ...initRoomState(),
+    trumpSuit: 'H',
+    activePull: {
+      pullerId: 'p1',
+      pullerName: 'Puller',
+      victimId: 'p2',
+      victimName: 'Victim',
+      stage: 'return',
+      pulledCard,
+    },
+    completedPullsThisRound: [
+      {
+        pullerId: 'p1',
+        pullerName: 'Puller',
+        victimId: 'p2',
+        victimName: 'Victim',
+        pulledCard,
+        returnedCard,
+      },
+    ],
+  };
+
+  const pullerView = serializeGameState(room, puller);
+  const victimView = serializeGameState(room, victim);
+  const bystanderView = serializeGameState(room, bystander);
+
+  assert.equal(pullerView.trumpSuit, 'H');
+  assert.deepEqual(pullerView.activePull.pulledCard, pulledCard);
+  assert.deepEqual(pullerView.completedPullsThisRound[0].pulledCard, pulledCard);
+  assert.deepEqual(pullerView.completedPullsThisRound[0].returnedCard, returnedCard);
+
+  assert.deepEqual(victimView.activePull.pulledCard, pulledCard);
+  assert.deepEqual(victimView.completedPullsThisRound[0].pulledCard, pulledCard);
+  assert.deepEqual(victimView.completedPullsThisRound[0].returnedCard, returnedCard);
+
+  assert.equal(bystanderView.activePull.pulledCard, null);
+  assert.equal(bystanderView.completedPullsThisRound[0].pulledCard, undefined);
+  assert.equal(bystanderView.completedPullsThisRound[0].returnedCard, undefined);
 });
