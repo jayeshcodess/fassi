@@ -12,6 +12,8 @@ export { SUITS, nextSeatIndex };
 export const MIN_PLAYERS = 3;
 export const MAX_PLAYERS = 6;
 export const OPENER_CARD_ID = '7H';
+export const MAX_KINGS_PER_HAND = 2;
+const MAX_DEAL_ATTEMPTS = 100;
 
 export const BITFUL_RANKS = Object.freeze([
   'A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K',
@@ -59,19 +61,33 @@ export function sortBitfulHand(hand) {
   return sortHand(hand, BITFUL_SUIT_ORDER, true);
 }
 
+function hasTooManyKings(hands, maxKings = MAX_KINGS_PER_HAND) {
+  return hands.some(
+    (hand) => hand.filter((card) => card.rank === 'K').length > maxKings,
+  );
+}
+
 /**
  * Deal all 52 cards round-robin among 3..6 players.
  * When 52 % playerCount !== 0, the first `52 % playerCount` seats hold 1 extra card.
+ * Re-shuffles if any player receives 3 or more Kings.
  */
 export function dealBitfulCards(playerCount, rng) {
   if (!Number.isInteger(playerCount) || playerCount < MIN_PLAYERS || playerCount > MAX_PLAYERS) {
     throw new Error(`Player count must be between ${MIN_PLAYERS} and ${MAX_PLAYERS}.`);
   }
-  const deck = shuffleDeck(createBitfulDeck(), rng);
-  const hands = Array.from({ length: playerCount }, () => []);
-  deck.forEach((card, idx) => {
-    hands[idx % playerCount].push(card);
-  });
+
+  let hands = [];
+  for (let attempt = 0; attempt < MAX_DEAL_ATTEMPTS; attempt += 1) {
+    const deck = shuffleDeck(createBitfulDeck(), rng);
+    hands = Array.from({ length: playerCount }, () => []);
+    deck.forEach((card, idx) => {
+      hands[idx % playerCount].push(card);
+    });
+    if (!hasTooManyKings(hands)) {
+      break;
+    }
+  }
 
   const sortedHands = hands.map(sortBitfulHand);
   const starterIndex = sortedHands.findIndex((h) => h.some((c) => c.id === OPENER_CARD_ID));

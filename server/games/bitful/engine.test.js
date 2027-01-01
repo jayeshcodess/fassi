@@ -4,6 +4,7 @@ import {
   createBitfulCard,
   createBitfulDeck,
   dealBitfulCards,
+  MAX_KINGS_PER_HAND,
   createEmptyLayout,
   getLegalCards,
   validateCardPlay,
@@ -31,6 +32,38 @@ test('dealBitfulCards deals all 52 cards and finds holder of 7H', () => {
     assert.equal(allIds.length, 52);
     assert.equal(new Set(allIds).size, 52);
     assert.equal(hands[starterIndex].some((c) => c.id === '7H'), true);
+    for (const hand of hands) {
+      assert.equal(hand.filter((c) => c.rank === 'K').length <= MAX_KINGS_PER_HAND, true);
+    }
+  }
+});
+
+test('dealBitfulCards re-shuffles when any player gets 3 or more Kings', () => {
+  // With 4 players and Fisher-Yates, an identity shuffle leaves Kings at indices
+  // 12, 25, 38, 51 -> seats 0, 1, 2, 3 (1 King each).
+  // Put 3 Kings into seat 0 (indices 0, 4, 8) on the first shuffle attempt, then
+  // return an identity shuffle on the second attempt.
+  let calls = 0;
+  const rng = (max) => {
+    calls += 1;
+    // First shuffle has 51 calls (i = 51..1)
+    if (calls <= 51) {
+      const i = max - 1;
+      // Swap KS(12)->0, KH(25)->4, KD(38)->8
+      if (i === 12) return 0;
+      if (i === 25) return 4;
+      if (i === 38) return 8;
+      return i;
+    }
+    return max - 1;
+  };
+
+  // Sanity check that our crafted first shuffle actually puts 3 Kings in one hand
+  const { hands, starterIndex } = dealBitfulCards(4, rng);
+  assert.equal(calls, 102);
+  assert.equal(hands[starterIndex].some((c) => c.id === '7H'), true);
+  for (const hand of hands) {
+    assert.equal(hand.filter((c) => c.rank === 'K').length <= MAX_KINGS_PER_HAND, true);
   }
 });
 
