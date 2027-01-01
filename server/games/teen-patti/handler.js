@@ -54,8 +54,7 @@ export function initRoomState() {
     dealerIndex: 0,
     currentTurnIndex: 0,
     pot: 0,
-    stake: 50, // Current base (blind) stake; Seen Chaal = stake * 2
-    maxStake: 1600,
+    stake: 50, // Fixed base (blind) stake; Seen Chaal = stake * 2
     potLimit: 12800,
     pendingSideShow: null, // { requesterId, requesterName, targetId, targetName, cost }
     lastSideShowResult: null,
@@ -112,7 +111,7 @@ function getSideShowTarget(room, seatIndex) {
   const target = room.players[prevIdx];
   if (!target.seen || target.allIn) return null;
 
-  const { callAmount } = getBetAmounts(room.stake, true, room.maxStake);
+  const { callAmount } = getBetAmounts(room.stake, true);
   if (requester.chips < callAmount) return null;
   return target;
 }
@@ -156,7 +155,6 @@ function startNewHand(room, ctx) {
 
   room.pot = 0;
   room.stake = boot;
-  room.maxStake = boot * 32;
   room.potLimit = boot * 256;
   room.pendingSideShow = null;
   room.lastSideShowResult = null;
@@ -387,54 +385,26 @@ function applySeeCards(room, player, ctx) {
   }
 }
 
-function applyBet(room, playerId, mode, ctx) {
+function applyBet(room, playerId, ctx) {
   const { activePlayer, seatIndex } = assertTurnPlayer(room, playerId);
-  const { callAmount, canRaise, raiseStake, raiseAmount } = getBetAmounts(
-    room.stake,
-    activePlayer.seen,
-    room.maxStake,
-  );
+  const { callAmount } = getBetAmounts(room.stake, activePlayer.seen);
 
-  if (mode === 'raise') {
-    if (!canRaise) {
-      throw new Error('Maximum stake limit reached.');
-    }
-    if (activePlayer.chips < raiseAmount) {
-      throw new Error(`Need ${raiseAmount} chips to raise.`);
-    }
-    activePlayer.chips -= raiseAmount;
-    activePlayer.handBet += raiseAmount;
-    room.pot += raiseAmount;
-    room.stake = raiseStake;
-    if (activePlayer.chips === 0) activePlayer.allIn = true;
+  const pay = Math.min(callAmount, activePlayer.chips);
+  activePlayer.chips -= pay;
+  activePlayer.handBet += pay;
+  room.pot += pay;
+  const isAllIn = activePlayer.chips === 0 && pay < callAmount;
+  if (isAllIn) activePlayer.allIn = true;
 
-    const verb = activePlayer.seen ? 'Chaal ×2' : 'Blind ×2';
-    activePlayer.lastMove = `${verb} (${raiseAmount})`;
-    room.lastAction = {
-      playerId: activePlayer.id,
-      playerName: activePlayer.name,
-      type: 'raise',
-      amount: raiseAmount,
-      label: `${activePlayer.name} raised ${verb}: ${raiseAmount}`,
-    };
-  } else {
-    const pay = Math.min(callAmount, activePlayer.chips);
-    activePlayer.chips -= pay;
-    activePlayer.handBet += pay;
-    room.pot += pay;
-    const isAllIn = activePlayer.chips === 0 && pay < callAmount;
-    if (isAllIn) activePlayer.allIn = true;
-
-    const verb = isAllIn ? 'All-In' : activePlayer.seen ? 'Chaal' : 'Blind';
-    activePlayer.lastMove = `${verb} ${pay}`;
-    room.lastAction = {
-      playerId: activePlayer.id,
-      playerName: activePlayer.name,
-      type: isAllIn ? 'allIn' : 'call',
-      amount: pay,
-      label: `${activePlayer.name} played ${verb} (${pay})`,
-    };
-  }
+  const verb = isAllIn ? 'All-In' : activePlayer.seen ? 'Chaal' : 'Blind';
+  activePlayer.lastMove = `${verb} ${pay}`;
+  room.lastAction = {
+    playerId: activePlayer.id,
+    playerName: activePlayer.name,
+    type: isAllIn ? 'allIn' : 'call',
+    amount: pay,
+    label: `${activePlayer.name} played ${verb} (${pay})`,
+  };
 
   checkAfterAction(room, seatIndex, ctx);
 }
@@ -459,7 +429,7 @@ function applyShow(room, playerId, ctx) {
   if (active.length !== 2) {
     throw new Error('Show is only available when 2 players remain.');
   }
-  const { callAmount } = getBetAmounts(room.stake, activePlayer.seen, room.maxStake);
+  const { callAmount } = getBetAmounts(room.stake, activePlayer.seen);
   const pay = Math.min(callAmount, activePlayer.chips);
   activePlayer.chips -= pay;
   activePlayer.handBet += pay;
@@ -481,7 +451,7 @@ function applyRequestSideShow(room, playerId, ctx) {
   if (!target) {
     throw new Error('Side Show is only allowed when 3+ players remain and the previous active player is Seen.');
   }
-  const { callAmount } = getBetAmounts(room.stake, true, room.maxStake);
+  const { callAmount } = getBetAmounts(room.stake, true);
   activePlayer.chips -= callAmount;
   activePlayer.handBet += callAmount;
   room.pot += callAmount;
@@ -675,8 +645,6 @@ function scheduleBotIfNeeded(room, ctx) {
       bot,
       activeCount: active.length,
       stake: room.stake,
-      bootAmount: room.settings.bootAmount,
-      maxStake: room.maxStake,
       pot: room.pot,
       potLimit: room.potLimit,
       canSideShow: Boolean(getSideShowTarget(room, expectedTurn)),
@@ -685,9 +653,6 @@ function scheduleBotIfNeeded(room, ctx) {
     switch (decision.action) {
       case 'seeCards':
         applySeeCards(room, bot, ctx);
-        break;
-      case 'raise':
-        applyBet(room, bot.id, 'raise', ctx);
         break;
       case 'pack':
         applyPack(room, bot.id, ctx);
@@ -699,7 +664,7 @@ function scheduleBotIfNeeded(room, ctx) {
         applyRequestSideShow(room, bot.id, ctx);
         break;
       default:
-        applyBet(room, bot.id, 'call', ctx);
+        applyBet(room, bot.id, ctx);
         break;
     }
   }, BOT_THINK_MS);
@@ -711,11 +676,8 @@ export function handleAction(room, player, action, payload, ctx) {
       applySeeCards(room, player, ctx);
       return { seen: true };
     case 'call':
-      applyBet(room, player.id, 'call', ctx);
+      applyBet(room, player.id, ctx);
       return { action: 'call' };
-    case 'raise':
-      applyBet(room, player.id, 'raise', ctx);
-      return { action: 'raise' };
     case 'pack':
       applyPack(room, player.id, ctx);
       return { action: 'pack' };
@@ -766,7 +728,7 @@ export function serializeGameState(room, viewer) {
     !viewer.sittingOut &&
     !viewer.allIn;
 
-  const betInfo = getBetAmounts(room.stake, viewer.seen, room.maxStake);
+  const betInfo = getBetAmounts(room.stake, viewer.seen);
   const sideShowTarget = isViewerTurn ? getSideShowTarget(room, viewerSeat) : null;
   const revealOwnCards =
     viewer.hand.length === 3 &&
@@ -805,7 +767,6 @@ export function serializeGameState(room, viewer) {
     currentTurnPlayerId: room.players[room.currentTurnIndex]?.id ?? null,
     pot: room.pot,
     stake: room.stake,
-    maxStake: room.maxStake,
     potLimit: room.potLimit,
     activeCount: active.length,
     pendingSideShow: room.pendingSideShow ? { ...room.pendingSideShow } : null,
@@ -830,8 +791,6 @@ export function serializeGameState(room, viewer) {
       canSeeCards: room.phase === 'playing' && !viewer.seen && !viewer.folded && !viewer.sittingOut && viewer.hand.length === 3,
       canRebuy: viewer.chips < room.settings.bootAmount,
       callAmount: betInfo.callAmount,
-      canRaise: isViewerTurn && betInfo.canRaise && viewer.chips >= betInfo.raiseAmount,
-      raiseAmount: betInfo.raiseAmount,
       canShow: isViewerTurn && active.length === 2,
       canSideShow: Boolean(sideShowTarget),
       sideShowTargetName: sideShowTarget?.name ?? null,

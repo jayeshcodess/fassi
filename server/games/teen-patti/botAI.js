@@ -37,7 +37,6 @@ export function chooseBotSideShowResponse(bot) {
  * Returns one of:
  *   { action: 'seeCards' }
  *   { action: 'call' }
- *   { action: 'raise' }
  *   { action: 'pack' }
  *   { action: 'show' }
  *   { action: 'sideShow' }
@@ -46,31 +45,25 @@ export function chooseBotAction({
   bot,
   activeCount,
   stake,
-  bootAmount,
-  maxStake,
   pot,
   potLimit,
   canSideShow,
 }) {
-  const { callAmount, canRaise } = getBetAmounts(stake, bot.seen, maxStake);
-  const stakeRatio = stake / bootAmount;
+  const { callAmount } = getBetAmounts(stake, bot.seen);
   const potRatio = pot / potLimit;
 
   // Decide if a Blind bot peeks at its cards
   if (!bot.seen) {
-    const seeChance = stakeRatio >= 4 ? 0.75 : stakeRatio >= 2 ? 0.48 : 0.28;
+    const seeChance = potRatio >= 0.12 ? 0.52 : 0.3;
     if (Math.random() < seeChance) {
       return { action: 'seeCards' };
     }
     // Blind play
-    if (activeCount === 2 && (potRatio >= 0.25 || stakeRatio >= 4 || Math.random() < 0.22)) {
+    if (activeCount === 2 && (potRatio >= 0.08 || Math.random() < 0.28)) {
       return { action: 'show' };
     }
-    if (bot.chips <= callAmount) {
-      return activeCount === 2 ? { action: 'show' } : { action: 'call' };
-    }
-    if (canRaise && stakeRatio < 4 && Math.random() < 0.2) {
-      return { action: 'raise' };
+    if (bot.chips <= callAmount && activeCount === 2) {
+      return { action: 'show' };
     }
     return { action: 'call' };
   }
@@ -81,39 +74,28 @@ export function chooseBotAction({
   // Heads-up show decision
   if (activeCount === 2) {
     if (bot.chips <= callAmount) return { action: 'show' };
-    if (strength >= 0.72 && stakeRatio < 4 && canRaise && Math.random() < 0.35) {
-      return { action: 'raise' };
+    if (potRatio >= 0.15) {
+      return strength < 0.2 && Math.random() < 0.45 ? { action: 'pack' } : { action: 'show' };
     }
-    if (potRatio >= 0.3 || stakeRatio >= 8) {
-      return strength < 0.22 && Math.random() < 0.45 ? { action: 'pack' } : { action: 'show' };
-    }
-    if (strength < 0.2 && Math.random() < 0.55) return { action: 'pack' };
-    if (strength >= 0.36 && Math.random() < 0.38) return { action: 'show' };
+    if (strength < 0.2 && Math.random() < 0.52) return { action: 'pack' };
+    if (strength >= 0.36 && Math.random() < 0.42) return { action: 'show' };
     return { action: 'call' };
   }
 
   // Multi-player seen play
   if (strength < 0.22) {
-    if (stakeRatio >= 2) return { action: 'pack' };
-    if (canSideShow && Math.random() < 0.3) return { action: 'sideShow' };
-    return Math.random() < 0.58 ? { action: 'pack' } : { action: 'call' };
+    if (canSideShow && Math.random() < 0.32) return { action: 'sideShow' };
+    return Math.random() < 0.62 ? { action: 'pack' } : { action: 'call' };
   }
 
   if (strength < 0.38) {
-    if (stakeRatio >= 8 && Math.random() < 0.7) return { action: 'pack' };
-    if (canSideShow && Math.random() < 0.32) return { action: 'sideShow' };
-    return stakeRatio >= 4 && Math.random() < 0.45 ? { action: 'pack' } : { action: 'call' };
+    if (canSideShow && Math.random() < 0.36) return { action: 'sideShow' };
+    return potRatio >= 0.1 && Math.random() < 0.42 ? { action: 'pack' } : { action: 'call' };
   }
 
-  if (strength < 0.65) {
-    if (canSideShow && Math.random() < 0.22) return { action: 'sideShow' };
-    if (canRaise && stakeRatio < 4 && Math.random() < 0.22) return { action: 'raise' };
-    return { action: 'call' };
+  if (strength < 0.65 && canSideShow && Math.random() < 0.25) {
+    return { action: 'sideShow' };
   }
 
-  // Strong hand (Color / Sequence / Pure Sequence / Trail)
-  if (canRaise && stakeRatio < 8 && bot.chips > callAmount * 2 && Math.random() < 0.42) {
-    return { action: 'raise' };
-  }
   return { action: 'call' };
 }

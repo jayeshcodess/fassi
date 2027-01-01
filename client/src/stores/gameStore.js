@@ -446,10 +446,6 @@ export const useGameStore = defineStore('game', {
       await this.sendGameAction('call', {});
     },
 
-    async tpRaise() {
-      await this.sendGameAction('raise', {});
-    },
-
     async tpPack() {
       await this.sendGameAction('pack', {});
     },

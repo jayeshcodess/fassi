@@ -195,21 +195,13 @@ export function findPrevSeat(players, fromIndex, predicate) {
 }
 
 /**
- * Compute legal betting amounts for a player given the current base (blind) stake.
- * - Blind player: call = stake, raise = stake * 2
- * - Seen player:  call = stake * 2, raise = stake * 4
+ * Compute legal betting amount for a player given the current base (blind) stake.
+ * - Blind player: call = stake
+ * - Seen player:  call = stake * 2
  */
-export function getBetAmounts(stake, isSeen, maxStake) {
+export function getBetAmounts(stake, isSeen) {
   const callAmount = isSeen ? stake * 2 : stake;
-  const canRaise = stake < maxStake;
-  const raiseStake = canRaise ? Math.min(maxStake, stake * 2) : stake;
-  const raiseAmount = isSeen ? raiseStake * 2 : raiseStake;
-  return {
-    callAmount,
-    canRaise,
-    raiseStake,
-    raiseAmount,
-  };
+  return { callAmount };
 }
 
 /**

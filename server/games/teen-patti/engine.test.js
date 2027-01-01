@@ -58,25 +58,9 @@ test('dealTeenPattiHands deals 3 unique cards per player for 2..6 players', () =
   }
 });
 
-test('getBetAmounts doubles Seen bets over Blind bets and caps raises at maxStake', () => {
-  assert.deepEqual(getBetAmounts(50, false, 1600), {
-    callAmount: 50,
-    canRaise: true,
-    raiseStake: 100,
-    raiseAmount: 100,
-  });
-  assert.deepEqual(getBetAmounts(50, true, 1600), {
-    callAmount: 100,
-    canRaise: true,
-    raiseStake: 100,
-    raiseAmount: 200,
-  });
-  assert.deepEqual(getBetAmounts(1600, true, 1600), {
-    callAmount: 3200,
-    canRaise: false,
-    raiseStake: 1600,
-    raiseAmount: 3200,
-  });
+test('getBetAmounts doubles Seen bets over Blind bets', () => {
+  assert.deepEqual(getBetAmounts(50, false), { callAmount: 50 });
+  assert.deepEqual(getBetAmounts(50, true), { callAmount: 100 });
 });
 
 test('splitPot divides evenly and assigns odd remainder chip cleanly', () => {

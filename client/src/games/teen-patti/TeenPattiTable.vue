@@ -374,15 +374,6 @@ function statusBadge(p) {
           </button>
 
           <button
-            type="button"
-            class="btn btn-gold act-btn"
-            :disabled="!isMyTurn || !me.canRaise"
-            @click="store.tpRaise()"
-          >
-            Raise ({{ fmt(me.raiseAmount) }})
-          </button>
-
-          <button
             v-if="me.canSideShow"
             type="button"
             class="btn btn-ghost act-btn ss-btn"
