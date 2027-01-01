@@ -8,6 +8,7 @@ const selectedIds = ref([]);
 const showRules = ref(false);
 const confirmDrop = ref(false);
 const confirmWrongShow = ref(false);
+const declareWarningReason = ref('');
 
 // Unified pointer-based drag & drop (works on desktop mouse and mobile touch)
 const dragState = ref(null); // { ids, primaryCard, startX, startY, x, y, moved }
@@ -322,6 +323,40 @@ async function handleQuickDiscard(card) {
   await store.rummyDiscard(card.id);
 }
 
+function getDeclareWarning(discardId) {
+  if (!me.value) return '';
+  if (me.value.pureCount < 1) {
+    return 'You need at least 1 Pure Sequence (no jokers substituting).';
+  }
+  if (me.value.seqCount < 2) {
+    return 'You need at least 2 Sequences (including 1 Pure Sequence).';
+  }
+
+  for (let i = 0; i < me.value.groups.length; i += 1) {
+    const g = me.value.groups[i];
+    const hasDiscard = g.cards.some((c) => c.id === discardId);
+    const remainingCount = hasDiscard ? g.cards.length - 1 : g.cards.length;
+    if (remainingCount === 0) continue;
+
+    if (!hasDiscard && g.type === 'invalid') {
+      return `Group ${i + 1} is invalid (${g.cards.length} card${g.cards.length === 1 ? '' : 's'}). Every sequence or set needs at least 3 cards.`;
+    }
+    if (hasDiscard && remainingCount < 3) {
+      return `Discarding that card leaves Group ${i + 1} with only ${remainingCount} card${remainingCount === 1 ? '' : 's'} — every sequence or set needs at least 3 cards.`;
+    }
+    if (hasDiscard && g.type !== 'invalid' && g.cards.length === 3) {
+      return `Discarding that card breaks valid Group ${i + 1} (leaving only 2 cards).`;
+    }
+  }
+  return '';
+}
+
+function roundReasonLabel(reason) {
+  if (reason === 'wrongShow') return 'Won because opponent made a Wrong Show (+80)';
+  if (reason === 'drop') return 'Won because all other players dropped';
+  return 'Valid Declaration!';
+}
+
 async function handleDeclare(force = false) {
   if (!me.value?.canDiscard || !singleSelectedId.value) return;
   const discardId = singleSelectedId.value;
@@ -329,11 +364,16 @@ async function handleDeclare(force = false) {
     .map((g) => g.filter((id) => id !== discardId))
     .filter((g) => g.length > 0);
 
-  // Warn gently if player's current groups look incomplete before risking an 80-pt Wrong Show
-  if (!force && (me.value.pureCount < 1 || me.value.seqCount < 2)) {
-    confirmWrongShow.value = true;
-    return;
+  // Warn clearly before risking an 80-pt Wrong Show whenever any remaining group looks invalid
+  if (!force) {
+    const warning = getDeclareWarning(discardId);
+    if (warning) {
+      declareWarningReason.value = warning;
+      confirmWrongShow.value = true;
+      return;
+    }
   }
+  declareWarningReason.value = '';
   confirmWrongShow.value = false;
   selectedIds.value = [];
   await store.rummyDeclare(discardId, groupsWithoutDiscard);
@@ -461,34 +501,6 @@ function statusPill(p) {
             <span v-if="gs.openTop && !gs.canPickOpen" class="no-pick">(Joker locked)</span>
           </span>
         </div>
-
-        <!-- Just Drew Showcase (so you immediately see what you picked from Closed/Open) -->
-        <Transition name="fade">
-          <div
-            v-if="me?.canDiscard && me?.lastDrawnCard"
-            class="deck-cluster drawn-cluster"
-          >
-            <div
-              class="drawn-slot"
-              title="Click to select · Right-click to discard immediately"
-              @contextmenu.prevent="handleQuickDiscard(me.lastDrawnCard)"
-            >
-              <span class="drawn-new-tag">NEW</span>
-              <PlayingCard
-                :card="me.lastDrawnCard"
-                size="lg"
-                :playable="true"
-                :selected="selectedSet.has(me.lastDrawnCard.id)"
-                :is-wild="Boolean(me.lastDrawnCard.isWild)"
-                trump-suit="NONE"
-                @select="toggleSelect"
-              />
-            </div>
-            <span class="pile-lbl drawn-lbl">
-              Just Drew · {{ me.lastDrawnSource === 'open' ? 'Open' : 'Closed' }}
-            </span>
-          </div>
-        </Transition>
 
         <!-- Finish / Declare Slot -->
         <div class="deck-cluster">
@@ -705,7 +717,8 @@ function statusPill(p) {
           <span class="kicker">WARNING · INVALID DECLARATION</span>
           <h2>Are you sure you want to Declare?</h2>
           <p class="modal-sub">
-            Your current groups don't meet the requirement (<strong>1 Pure Sequence + 2nd Sequence</strong>).
+            {{ declareWarningReason || "Your remaining 13 cards don't form valid sequences/sets yet (need 1 Pure Sequence + 2nd Sequence, 3+ cards per group)." }}
+            <br /><br />
             Submitting an invalid declaration costs an immediate <strong>80-point Wrong Show</strong> penalty!
           </p>
           <div class="modal-actions">
@@ -767,8 +780,9 @@ function statusPill(p) {
             <span class="kicker">ROUND {{ gs.lastRoundSummary.roundNumber }} COMPLETE</span>
             <h2>{{ gs.lastRoundSummary.winnerName }} wins the round!</h2>
             <p class="modal-sub">
-              Wild Rank: <strong>{{ gs.lastRoundSummary.wildRank }}</strong>
-              · Lowest cumulative points wins
+              <strong>{{ roundReasonLabel(gs.lastRoundSummary.reason) }}</strong>
+              · Wild Rank: <strong>{{ gs.lastRoundSummary.wildRank }}</strong>
+              · Lowest total wins
             </p>
 
             <div class="summary-rows">
@@ -1027,34 +1041,6 @@ function statusPill(p) {
 
 .pile-lbl { font-size: 0.72rem; font-weight: 700; color: var(--text-muted); }
 .no-pick { color: #fca5a5; font-size: 0.66rem; }
-
-.drawn-slot {
-  position: relative;
-  border-radius: 15px;
-  padding: 2px;
-  box-shadow: 0 0 0 2px #34d399, 0 0 26px rgba(52, 211, 153, 0.5);
-  animation: drawnPulse 1.8s ease-in-out infinite;
-}
-@keyframes drawnPulse {
-  0%, 100% { box-shadow: 0 0 0 2px #34d399, 0 0 18px rgba(52, 211, 153, 0.35); }
-  50% { box-shadow: 0 0 0 3px #6ee7b7, 0 0 30px rgba(52, 211, 153, 0.65); }
-}
-.drawn-new-tag {
-  position: absolute;
-  top: -10px;
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: linear-gradient(135deg, #34d399, #059669);
-  color: #052e16;
-  font-size: 0.58rem;
-  font-weight: 900;
-  letter-spacing: 0.08em;
-  z-index: 6;
-  pointer-events: none;
-}
-.drawn-lbl { color: #6ee7b7; }
 
 .status-ribbon {
   padding: 0.35rem 0.9rem;

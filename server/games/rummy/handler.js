@@ -498,7 +498,7 @@ function applyDeclare(room, playerId, payload, ctx) {
   const active = getActivePlayers(room);
   if (active.length <= 1) {
     if (active.length === 1) {
-      finishRound(room, active[0], null, 'drop', ctx);
+      finishRound(room, active[0], null, 'wrongShow', ctx);
     }
     return;
   }
