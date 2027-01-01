@@ -3,6 +3,7 @@ export const SUIT_META = {
   H: { symbol: '♥', name: 'Hearts', short: 'H', color: 'red', isTrump: false },
   D: { symbol: '♦', name: 'Diamonds', short: 'D', color: 'red', isTrump: false },
   C: { symbol: '♣', name: 'Clubs', short: 'C', color: 'black', isTrump: false },
+  J: { symbol: '★', name: 'Joker', short: 'JK', color: 'joker', isTrump: false },
 };
 
 export function getSuitMeta(suit) {

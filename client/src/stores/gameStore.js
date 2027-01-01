@@ -240,6 +240,26 @@ export const useGameStore = defineStore('game', {
         }, 1500);
       });
 
+      socket.on('sideShowResult', ({ requesterName, targetName, accepted, loserName }) => {
+        if (!accepted) {
+          this.showToast(`${targetName} declined ${requesterName}'s Side Show.`, 'info', 3000);
+        } else {
+          this.showToast(`Side Show: ${loserName} lost and packed.`, 'info', 3400);
+        }
+      });
+
+      socket.on('chipsRebought', ({ playerName, amount }) => {
+        this.showToast(`${playerName} rebought +${Number(amount).toLocaleString()} chips.`, 'info', 2600);
+      });
+
+      socket.on('wrongShow', ({ playerName, reason, penalty }) => {
+        this.showToast(
+          `${playerName} made a Wrong Show (+${penalty} pts): ${reason}`,
+          'error',
+          4600,
+        );
+      });
+
       socket.on('roundEnded', () => {
         this.lastTrickBanner = null;
         this.skipNotice = null;
@@ -416,6 +436,90 @@ export const useGameStore = defineStore('game', {
 
     async returnCard(cardId) {
       await this.sendGameAction('returnCard', { cardId });
+    },
+
+    async seeCards() {
+      await this.sendGameAction('seeCards', {});
+    },
+
+    async tpCall() {
+      await this.sendGameAction('call', {});
+    },
+
+    async tpRaise() {
+      await this.sendGameAction('raise', {});
+    },
+
+    async tpPack() {
+      await this.sendGameAction('pack', {});
+    },
+
+    async tpShow() {
+      await this.sendGameAction('show', {});
+    },
+
+    async tpRequestSideShow() {
+      await this.sendGameAction('requestSideShow', {});
+    },
+
+    async tpRespondSideShow(accept) {
+      await this.sendGameAction('respondSideShow', { accept });
+    },
+
+    async tpRebuy() {
+      await this.sendGameAction('rebuy', {});
+    },
+
+    async rummyDrawClosed() {
+      await this.sendGameAction('drawClosed', {});
+    },
+
+    async rummyDrawOpen() {
+      await this.sendGameAction('drawOpen', {});
+    },
+
+    async rummyDiscard(cardId) {
+      await this.sendGameAction('discardCard', { cardId });
+    },
+
+    async rummyDrop() {
+      await this.sendGameAction('drop', {});
+    },
+
+    async rummyDeclare(discardCardId, groups) {
+      await this.sendGameAction('declare', { discardCardId, groups });
+    },
+
+    async rummySaveGroups(groupIds) {
+      await this.sendGameAction('saveGroups', { groupIds });
+    },
+
+    async rummyAutoArrange() {
+      await this.sendGameAction('autoArrange', {});
+    },
+
+    async pokerFold() {
+      await this.sendGameAction('fold', {});
+    },
+
+    async pokerCheck() {
+      await this.sendGameAction('check', {});
+    },
+
+    async pokerCall() {
+      await this.sendGameAction('call', {});
+    },
+
+    async pokerRaise(amount) {
+      await this.sendGameAction('raise', { amount });
+    },
+
+    async pokerAllIn() {
+      await this.sendGameAction('allIn', {});
+    },
+
+    async pokerRebuy() {
+      await this.sendGameAction('rebuy', {});
     },
 
     async nextRound() {

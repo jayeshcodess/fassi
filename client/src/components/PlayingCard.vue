@@ -35,11 +35,20 @@ const props = defineProps({
     type: String,
     default: null, // Optional dynamic trump suit; falls back to Spades (Call Break) when null
   },
+  isWild: {
+    type: Boolean,
+    default: false, // Highlights wildcard / joker cards in Rummy
+  },
+  selected: {
+    type: Boolean,
+    default: false, // Lifts and outlines selected cards in Rummy
+  },
 });
 
 const emit = defineEmits(['select']);
 
 const suitMeta = computed(() => getSuitMeta(props.card.suit));
+const isPrintedJoker = computed(() => Boolean(props.card.isPrintedJoker || props.card.suit === 'J'));
 const isCourt = computed(() => ['J', 'Q', 'K', 'A'].includes(props.card.rank));
 const isCardTrump = computed(() =>
   props.trumpSuit ? props.card.suit === props.trumpSuit : props.card.suit === 'S',
@@ -63,24 +72,31 @@ function onClick() {
         playable: playable && !dimmed,
         dimmed,
         winning,
-        trump: isCardTrump,
+        selected,
+        trump: !isPrintedJoker && isCardTrump,
+        'wild-card': isWild || isPrintedJoker,
+        'printed-joker': isPrintedJoker,
         'led-card': ledSuit,
       },
     ]"
     :disabled="dimmed || !playable"
-    :aria-label="`${card.rank} of ${suitMeta.name}${isCardTrump ? (trumpSuit ? ' (TRUMP)' : ' (CUT trump)') : ''}`"
+    :aria-label="isPrintedJoker ? 'Printed Joker' : `${card.rank} of ${suitMeta.name}${isWild ? ' (Wild Joker)' : isCardTrump ? (trumpSuit ? ' (TRUMP)' : ' (CUT trump)') : ''}`"
     @click="onClick"
   >
-    <span v-if="showCutBadge && isCardTrump" class="cut-badge">{{ cutBadgeText }}</span>
+    <span v-if="showCutBadge && isCardTrump && !isPrintedJoker" class="cut-badge">{{ cutBadgeText }}</span>
+    <span v-if="isWild || isPrintedJoker" class="wild-badge">{{ isPrintedJoker ? 'JOKER' : 'WILD' }}</span>
     <span v-if="winning" class="win-badge">WIN</span>
 
     <span class="corner top-left">
-      <span class="rank">{{ card.rank }}</span>
+      <span class="rank">{{ isPrintedJoker ? 'JK' : card.rank }}</span>
       <span class="suit">{{ suitMeta.symbol }}</span>
     </span>
 
-    <span class="center-emblem" :class="{ court: isCourt }">
-      <span v-if="card.rank === 'A'" class="ace-pip">{{ suitMeta.symbol }}</span>
+    <span class="center-emblem" :class="{ court: isCourt || isPrintedJoker }">
+      <span v-if="isPrintedJoker" class="joker-inner">
+        <span class="joker-icon">🃏</span>
+      </span>
+      <span v-else-if="card.rank === 'A'" class="ace-pip">{{ suitMeta.symbol }}</span>
       <span v-else-if="isCourt" class="court-inner">
         <span class="court-rank">{{ card.rank }}</span>
         <span class="court-suit">{{ suitMeta.symbol }}</span>
@@ -132,6 +148,54 @@ function onClick() {
   border-color: #9ec5be;
   background: linear-gradient(155deg, #fbfffe 0%, #eef6f4 100%);
 }
+
+.playing-card.wild-card {
+  border-color: #a78bfa;
+  box-shadow:
+    0 8px 20px rgba(0, 0, 0, 0.34),
+    0 0 0 1.5px rgba(167, 139, 250, 0.55);
+}
+
+.playing-card.printed-joker {
+  color: #6d28d9;
+  background: linear-gradient(155deg, #faf5ff 0%, #ede9fe 100%);
+}
+
+.playing-card.selected {
+  transform: translateY(-16px);
+  border-color: #facc15;
+  box-shadow:
+    0 16px 30px rgba(0, 0, 0, 0.48),
+    0 0 0 2.5px #facc15;
+  z-index: 25 !important;
+}
+
+.wild-badge {
+  position: absolute;
+  top: -8px;
+  right: 4px;
+  font-size: 0.5rem;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  padding: 1px 5px;
+  border-radius: 99px;
+  background: linear-gradient(135deg, #8b5cf6, #6d28d9);
+  color: #faf5ff;
+  line-height: 1.35;
+  pointer-events: none;
+}
+
+.joker-inner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.joker-icon {
+  font-size: 2rem;
+  line-height: 1;
+}
+.size-sm .joker-icon { font-size: 1.45rem; }
+.size-lg .joker-icon { font-size: 2.5rem; }
 
 /* Sizes */
 .size-sm {

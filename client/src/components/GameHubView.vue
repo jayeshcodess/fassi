@@ -61,7 +61,7 @@ async function handleQuickJoin() {
       >
         <div class="qj-head">
           <h3>Join an existing room</h3>
-          <span class="qj-sub">Works for any game — Call Break, 5-3-2, or Bitful.</span>
+          <span class="qj-sub">Works for any game — Call Break, 5-3-2, Bitful, Teen Patti, Rummy, or Poker.</span>
         </div>
         <div class="qj-fields">
           <input
@@ -92,7 +92,7 @@ async function handleQuickJoin() {
     </Transition>
 
     <section class="hub-hero">
-      <span class="hub-badge">3 CLASSIC GAMES · ONE TABLE</span>
+      <span class="hub-badge">6 CLASSIC GAMES · ONE TABLE</span>
       <h2>Choose your game.</h2>
       <p>
         Pick a card game below to host a private room with friends or smart bots,
@@ -372,6 +372,21 @@ async function handleQuickJoin() {
   border-color: rgba(248, 113, 113, 0.65);
 }
 
+.game-card.accent-emerald:hover,
+.game-card.accent-emerald:focus-visible {
+  border-color: rgba(52, 211, 153, 0.7);
+}
+
+.game-card.accent-violet:hover,
+.game-card.accent-violet:focus-visible {
+  border-color: rgba(167, 139, 250, 0.72);
+}
+
+.game-card.accent-amber:hover,
+.game-card.accent-amber:focus-visible {
+  border-color: rgba(251, 146, 60, 0.72);
+}
+
 .card-top {
   display: flex;
   align-items: center;
@@ -416,6 +431,24 @@ async function handleQuickJoin() {
   color: #fca5a5;
 }
 
+.accent-emerald .emblem-box {
+  background: linear-gradient(145deg, rgba(52, 211, 153, 0.24), rgba(6, 95, 70, 0.38));
+  border: 1px solid rgba(52, 211, 153, 0.5);
+  color: #6ee7b7;
+}
+
+.accent-violet .emblem-box {
+  background: linear-gradient(145deg, rgba(167, 139, 250, 0.25), rgba(91, 33, 182, 0.38));
+  border: 1px solid rgba(167, 139, 250, 0.5);
+  color: #ddd6fe;
+}
+
+.accent-amber .emblem-box {
+  background: linear-gradient(145deg, rgba(251, 146, 60, 0.25), rgba(154, 52, 18, 0.38));
+  border: 1px solid rgba(251, 146, 60, 0.52);
+  color: #fdba74;
+}
+
 .deck-pill {
   font-size: 0.68rem;
   font-weight: 700;
@@ -444,6 +477,9 @@ async function handleQuickJoin() {
 
 .accent-teal .subtitle { color: #5eead4; }
 .accent-ruby .subtitle { color: #fca5a5; }
+.accent-emerald .subtitle { color: #6ee7b7; }
+.accent-violet .subtitle { color: #c4b5fd; }
+.accent-amber .subtitle { color: #fdba74; }
 
 .desc {
   margin: 0.65rem 0 0;

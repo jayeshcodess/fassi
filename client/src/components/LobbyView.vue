@@ -21,11 +21,14 @@ const gameMeta = computed(() => store.activeGameMeta || {
 });
 const highlight = computed(() => GAME_HIGHLIGHTS[gameId.value] || GAME_HIGHLIGHTS['call-break']);
 
-// Local editable settings covering all 3 games cleanly
+// Local editable settings covering all 4 games cleanly
 const localMode = ref('maxRounds');
 const localMaxRounds = ref(5);
 const localTargetScore = ref(100);
 const localEnablePulling = ref(true);
+const localStartingChips = ref(5000);
+const localBootAmount = ref(50);
+const localBigBlind = ref(50);
 
 function syncLocalSettings(s) {
   if (!s) return;
@@ -33,6 +36,9 @@ function syncLocalSettings(s) {
   if (s.maxRounds !== undefined) localMaxRounds.value = s.maxRounds;
   if (s.targetScore !== undefined) localTargetScore.value = s.targetScore;
   if (typeof s.enablePulling === 'boolean') localEnablePulling.value = s.enablePulling;
+  if (s.startingChips !== undefined) localStartingChips.value = s.startingChips;
+  if (s.bootAmount !== undefined) localBootAmount.value = s.bootAmount;
+  if (s.bigBlind !== undefined) localBigBlind.value = s.bigBlind;
 }
 
 watch(() => store.activeGameMeta, (meta) => {
@@ -52,12 +58,23 @@ const canStart = computed(() => store.isHost && players.value.length >= minPlaye
 
 const roundPresets = computed(() => {
   if (gameId.value === 'five-three-two') return [3, 6, 9, 12];
-  if (gameId.value === 'bitful') return [1, 3, 5, 7];
+  if (gameId.value === 'bitful' || gameId.value === 'rummy') return [1, 3, 5, 7];
   return [3, 5, 8, 10];
 });
 
 const deckAdjustmentNote = computed(() => {
   const n = players.value.length;
+  if (gameId.value === 'rummy') {
+    return '3 decks (156 + 6 printed Jokers = 162 cards) · 13 each · Drop 20/40 · Cap 80';
+  }
+  if (gameId.value === 'poker') {
+    const bb = Number(localBigBlind.value);
+    const sb = Math.floor(bb / 2);
+    return `52 cards · ${Number(localStartingChips.value).toLocaleString()} chips · Blinds ${sb}/${bb} · Unlimited hands`;
+  }
+  if (gameId.value === 'teen-patti') {
+    return `52 cards · 3 each · ${Number(localStartingChips.value).toLocaleString()} chips · Boot ${localBootAmount.value} · Unlimited hands`;
+  }
   if (gameId.value === 'five-three-two') {
     return '30-card deck (8–A all suits + 7♠, 7♥) · 10 cards each · Targets 5 / 3 / 2';
   }
@@ -78,6 +95,20 @@ const deckAdjustmentNote = computed(() => {
 });
 
 function buildSettingsPayload() {
+  if (gameId.value === 'poker') {
+    const bb = Number(localBigBlind.value);
+    return {
+      startingChips: Number(localStartingChips.value),
+      smallBlind: Math.floor(bb / 2),
+      bigBlind: bb,
+    };
+  }
+  if (gameId.value === 'teen-patti') {
+    return {
+      startingChips: Number(localStartingChips.value),
+      bootAmount: Number(localBootAmount.value),
+    };
+  }
   if (gameId.value === 'five-three-two') {
     return {
       maxRounds: Number(localMaxRounds.value),
@@ -206,8 +237,78 @@ async function copyRoomCode() {
           </label>
 
           <template v-if="activeTab === 'create'">
+            <!-- Poker settings -->
+            <template v-if="gameId === 'poker'">
+              <div class="field">
+                <span>Starting Virtual Chips</span>
+                <div class="preset-row">
+                  <button
+                    v-for="c in [1000, 2500, 5000, 10000]"
+                    :key="c"
+                    type="button"
+                    class="preset-chip"
+                    :class="{ active: Number(localStartingChips) === c }"
+                    @click="localStartingChips = c"
+                  >
+                    {{ c.toLocaleString() }}
+                  </button>
+                </div>
+              </div>
+
+              <div class="field">
+                <span>Blinds (Small / Big)</span>
+                <div class="preset-row">
+                  <button
+                    v-for="bb in [20, 50, 100, 200]"
+                    :key="bb"
+                    type="button"
+                    class="preset-chip"
+                    :class="{ active: Number(localBigBlind) === bb }"
+                    @click="localBigBlind = bb"
+                  >
+                    {{ Math.floor(bb / 2) }}/{{ bb }}
+                  </button>
+                </div>
+              </div>
+            </template>
+
+            <!-- Teen Patti settings -->
+            <template v-else-if="gameId === 'teen-patti'">
+              <div class="field">
+                <span>Starting Virtual Chips</span>
+                <div class="preset-row">
+                  <button
+                    v-for="c in [1000, 2500, 5000, 10000]"
+                    :key="c"
+                    type="button"
+                    class="preset-chip"
+                    :class="{ active: Number(localStartingChips) === c }"
+                    @click="localStartingChips = c"
+                  >
+                    {{ c.toLocaleString() }}
+                  </button>
+                </div>
+              </div>
+
+              <div class="field">
+                <span>Boot Amount (Ante per Hand)</span>
+                <div class="preset-row">
+                  <button
+                    v-for="b in [20, 50, 100, 200]"
+                    :key="b"
+                    type="button"
+                    class="preset-chip"
+                    :class="{ active: Number(localBootAmount) === b }"
+                    @click="localBootAmount = b"
+                  >
+                    {{ b }}
+                  </button>
+                </div>
+              </div>
+            </template>
+
             <!-- 5-3-2 settings -->
-            <template v-if="gameId === 'five-three-two'">
+            <template v-else-if="gameId === 'five-three-two'">
               <div class="field">
                 <span>Number of Rounds (multiple of 3 recommended)</span>
                 <div class="preset-row">
@@ -259,7 +360,7 @@ async function copyRoomCode() {
                     :class="{ active: localMode === 'targetScore' }"
                     @click="localMode = 'targetScore'"
                   >
-                    {{ gameId === 'bitful' ? 'Point Limit' : 'Target Score' }}
+                    {{ gameId === 'bitful' || gameId === 'rummy' ? 'Point Limit' : 'Target Score' }}
                   </button>
                 </div>
               </div>
@@ -288,10 +389,10 @@ async function copyRoomCode() {
               </div>
 
               <div v-else class="field">
-                <span>{{ gameId === 'bitful' ? 'Penalty Limit (Lowest Wins)' : 'Target Score' }}</span>
+                <span>{{ gameId === 'bitful' || gameId === 'rummy' ? 'Penalty Limit (Lowest Wins)' : 'Target Score' }}</span>
                 <div class="preset-row">
                   <button
-                    v-for="t in [50, 100, 150, 200]"
+                    v-for="t in (gameId === 'rummy' ? [100, 200, 300, 500] : [50, 100, 150, 200])"
                     :key="t"
                     type="button"
                     class="preset-chip"
@@ -427,7 +528,79 @@ async function copyRoomCode() {
               <span v-if="!store.isHost" class="host-only">Host Controlled</span>
             </div>
 
-            <template v-if="gameId === 'five-three-two'">
+            <template v-if="gameId === 'poker'">
+              <div class="setting-group">
+                <span class="s-label">Starting Virtual Chips</span>
+                <div class="preset-row">
+                  <button
+                    v-for="c in [1000, 2500, 5000, 10000]"
+                    :key="c"
+                    type="button"
+                    class="preset-chip"
+                    :class="{ active: Number(localStartingChips) === c }"
+                    :disabled="!store.isHost"
+                    @click="localStartingChips = c; pushSettings()"
+                  >
+                    {{ c.toLocaleString() }}
+                  </button>
+                </div>
+              </div>
+
+              <div class="setting-group">
+                <span class="s-label">Blinds (Small / Big)</span>
+                <div class="preset-row">
+                  <button
+                    v-for="bb in [20, 50, 100, 200]"
+                    :key="bb"
+                    type="button"
+                    class="preset-chip"
+                    :class="{ active: Number(localBigBlind) === bb }"
+                    :disabled="!store.isHost"
+                    @click="localBigBlind = bb; pushSettings()"
+                  >
+                    {{ Math.floor(bb / 2) }}/{{ bb }}
+                  </button>
+                </div>
+              </div>
+            </template>
+
+            <template v-else-if="gameId === 'teen-patti'">
+              <div class="setting-group">
+                <span class="s-label">Starting Virtual Chips</span>
+                <div class="preset-row">
+                  <button
+                    v-for="c in [1000, 2500, 5000, 10000]"
+                    :key="c"
+                    type="button"
+                    class="preset-chip"
+                    :class="{ active: Number(localStartingChips) === c }"
+                    :disabled="!store.isHost"
+                    @click="localStartingChips = c; pushSettings()"
+                  >
+                    {{ c.toLocaleString() }}
+                  </button>
+                </div>
+              </div>
+
+              <div class="setting-group">
+                <span class="s-label">Boot Amount</span>
+                <div class="preset-row">
+                  <button
+                    v-for="b in [20, 50, 100, 200]"
+                    :key="b"
+                    type="button"
+                    class="preset-chip"
+                    :class="{ active: Number(localBootAmount) === b }"
+                    :disabled="!store.isHost"
+                    @click="localBootAmount = b; pushSettings()"
+                  >
+                    {{ b }}
+                  </button>
+                </div>
+              </div>
+            </template>
+
+            <template v-else-if="gameId === 'five-three-two'">
               <div class="setting-group">
                 <span class="s-label">Rounds to Play</span>
                 <div class="preset-row">
@@ -488,7 +661,7 @@ async function copyRoomCode() {
                     :disabled="!store.isHost"
                     @click="localMode = 'targetScore'; pushSettings()"
                   >
-                    {{ gameId === 'bitful' ? 'Point Limit' : 'Target Score' }}
+                    {{ gameId === 'bitful' || gameId === 'rummy' ? 'Point Limit' : 'Target Score' }}
                   </button>
                 </div>
               </div>
@@ -520,10 +693,10 @@ async function copyRoomCode() {
               </div>
 
               <div v-else class="setting-group">
-                <span class="s-label">{{ gameId === 'bitful' ? 'Penalty Limit' : 'Target Score' }}</span>
+                <span class="s-label">{{ gameId === 'bitful' || gameId === 'rummy' ? 'Penalty Limit' : 'Target Score' }}</span>
                 <div class="preset-row">
                   <button
-                    v-for="t in [50, 100, 150, 200]"
+                    v-for="t in (gameId === 'rummy' ? [100, 200, 300, 500] : [50, 100, 150, 200])"
                     :key="t"
                     type="button"
                     class="preset-chip"
